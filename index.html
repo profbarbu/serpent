@@ -1,0 +1,2067 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Chasse aux serpents</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            position: fixed;
+            inset: 0;
+            z-index: 1;
+        }
+        .hud-panel {
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+        }
+        @keyframes pulseGlow {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.04); }
+        }
+        .btn-glow:hover {
+            animation: pulseGlow 1.5s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100">
+
+    <!-- Conteneur WebGL Three.js -->
+    <div id="canvas-container"></div>
+
+    <!-- Canvas 2D pour les confettis de victoire (au-dessus de l'écran de victoire z-20) -->
+    <canvas id="confetti-canvas" class="fixed inset-0 pointer-events-none z-[25]"></canvas>
+
+    <!-- Interface supérieure (HUD) -->
+    <header class="fixed top-0 left-0 right-0 z-10 p-3 sm:p-5 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <!-- Informations de niveau -->
+        <div class="hud-panel bg-slate-900/75 border border-slate-700/60 rounded-2xl px-4 py-2.5 shadow-xl flex items-center gap-4 pointer-events-auto">
+            <div>
+                <div class="text-[11px] uppercase tracking-wider text-amber-400 font-bold">Niveau</div>
+                <div id="level-display" class="text-xl sm:text-2xl font-extrabold leading-none">1</div>
+            </div>
+            <div class="h-7 w-px bg-slate-700"></div>
+            <div>
+                <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Serpents restants</div>
+                <div class="text-xl sm:text-2xl font-extrabold text-emerald-400 leading-none flex items-center gap-1.5">
+                    <span>🐍</span>
+                    <span id="arrows-left-display">0</span>
+                </div>
+            </div>
+            <div class="h-7 w-px bg-slate-700"></div>
+            <div>
+                <div class="text-[11px] uppercase tracking-wider text-rose-400 font-semibold">Vies</div>
+                <div id="lives-display" class="text-xl sm:text-2xl font-extrabold text-rose-400 leading-none">❤️❤️❤️❤️</div>
+            </div>
+            <div class="h-7 w-px bg-slate-700"></div>
+            <div>
+                <div class="text-[11px] uppercase tracking-wider text-sky-400 font-semibold">Score</div>
+                <div id="score-display" class="text-xl sm:text-2xl font-extrabold text-sky-300 leading-none">0</div>
+            </div>
+            <div class="h-7 w-px bg-slate-700 hidden sm:block"></div>
+            <div class="hidden sm:block">
+                <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Grille Cube</div>
+                <div id="grid-size-display" class="text-base font-bold text-slate-200 leading-none">14×14 × 6</div>
+            </div>
+        </div>
+
+        <!-- Contrôles Audio et Actions -->
+        <div class="hud-panel bg-slate-900/75 border border-slate-700/60 rounded-2xl p-2 shadow-xl flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+            <button id="btn-music" title="Activer/Couper la musique" class="p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
+                <span id="icon-music">🎵</span>
+                <span class="hidden md:inline">Musique</span>
+            </button>
+            <button id="btn-sfx" title="Activer/Couper les bruitages" class="p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30 transition flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
+                <span id="icon-sfx">🔊</span>
+                <span class="hidden md:inline">Sons</span>
+            </button>
+            <button id="btn-hint" title="Trouver un serpent libre (3 indices par vie)" class="p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 transition flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
+                <span>💡</span>
+                <span class="hidden sm:inline">Indice</span>
+                <span id="hints-left-badge" class="px-1.5 py-0.5 rounded-md bg-emerald-500/30 text-emerald-200 text-xs font-extrabold">3</span>
+            </button>
+            <button id="btn-restart" title="Recommencer ce niveau" class="p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-slate-800 text-slate-200 border border-slate-600/60 hover:bg-slate-700 transition flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
+                <span>🔄</span>
+                <span class="hidden sm:inline">Recommencer</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Message d'instruction flottant en bas -->
+    <footer class="fixed bottom-4 left-0 right-0 z-10 px-4 flex flex-col items-center pointer-events-none gap-2">
+        <div id="toast-message" class="opacity-0 transition-opacity duration-300 bg-rose-500/90 text-white text-xs sm:text-sm font-semibold px-4 py-2 rounded-full shadow-lg">
+            Voie bloquée sur cette face !
+        </div>
+        <div class="hud-panel bg-slate-900/70 border border-slate-700/50 rounded-full px-4 py-2 text-xs sm:text-sm text-slate-300 shadow-lg text-center">
+            Faites glisser pour tourner le cube • Touchez un serpent libre sur sa face pour le faire sortir
+        </div>
+    </footer>
+
+    <!-- Écran d'accueil (Start Overlay) -->
+    <div id="start-overlay" class="fixed inset-0 z-30 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="max-w-md w-full bg-slate-900 border border-slate-700/80 rounded-3xl p-6 sm:p-8 shadow-2xl text-center">
+            <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-3xl shadow-lg shadow-amber-500/20">
+                🐍
+            </div>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-white mb-2">Chasse aux serpents</h1>
+            <p class="text-slate-300 text-sm sm:text-base mb-6 leading-relaxed">
+                Faites pivoter le cube pour repérer les serpents dont la voie est libre devant leur tête, puis touchez-les pour les libérer !
+            </p>
+            <button id="btn-start-game" class="btn-glow w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-extrabold text-base sm:text-lg shadow-lg shadow-amber-500/25 transition cursor-pointer">
+                Jouer maintenant
+            </button>
+        </div>
+    </div>
+
+    <!-- Écran de victoire (Victory Overlay) -->
+    <div id="victory-overlay" class="hidden fixed inset-0 z-20 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="max-w-md w-full bg-slate-900 border border-emerald-500/40 rounded-3xl p-6 sm:p-8 shadow-2xl text-center">
+            <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center text-3xl shadow-lg shadow-emerald-500/25">
+                🎉
+            </div>
+            <h2 class="text-2xl sm:text-3xl font-extrabold text-white mb-2">Cube Libéré !</h2>
+            <p id="victory-subtitle" class="text-slate-300 text-sm sm:text-base mb-6">
+                Niveau terminé ! Tous les serpents se sont échappés.
+            </p>
+            <button id="btn-next-level" class="btn-glow w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-base sm:text-lg shadow-lg shadow-emerald-500/25 transition cursor-pointer">
+                Niveau suivant ➔
+            </button>
+        </div>
+    </div>
+
+    <!-- Écran de défaite (Game Over Overlay) -->
+    <div id="gameover-overlay" class="hidden fixed inset-0 z-20 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="max-w-md w-full bg-slate-900 border border-rose-500/40 rounded-3xl p-6 sm:p-8 shadow-2xl text-center">
+            <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-rose-500 to-red-600 flex items-center justify-center text-3xl shadow-lg shadow-rose-500/25">
+                💥
+            </div>
+            <h2 class="text-2xl sm:text-3xl font-extrabold text-white mb-2">Partie Terminée !</h2>
+            <p class="text-slate-300 text-sm sm:text-base mb-6">
+                Vous avez heurté un obstacle plus de 4 fois. Observez bien la voie libre devant chaque serpent avant de toucher !
+            </p>
+            <button id="btn-retry-gameover" class="btn-glow w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-rose-500 to-orange-500 hover:from-rose-400 hover:to-orange-400 text-white font-extrabold text-base sm:text-lg shadow-lg shadow-rose-500/25 transition cursor-pointer">
+                Recommencer le niveau 🔄
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * Moteur Audio Synthétisé (Tone.js) - Musique joyeuse, rythmique avec basse et batterie
+         */
+        class SoundEngine {
+            constructor() {
+                this.initialized = false;
+                this.musicEnabled = true;
+                this.sfxEnabled = true;
+            }
+
+            async init() {
+                if (this.initialized) return;
+                try {
+                    await Tone.start();
+                    this.masterOut = new Tone.Volume(-4).toDestination();
+
+                    // 1. Accords lumineux et pétillants sur contretemps
+                    this.pianoFilter = new Tone.Filter(2800, "lowpass").connect(this.masterOut);
+                    this.pianoSynth = new Tone.PolySynth(Tone.Synth, {
+                        oscillator: { type: "triangle" },
+                        envelope: { attack: 0.008, decay: 0.16, sustain: 0.05, release: 0.25 }
+                    }).connect(this.pianoFilter);
+                    this.pianoSynth.volume.value = -13;
+
+                    // 2. Basse groovy et punchy en octave joyeuse
+                    this.bassSynth = new Tone.MonoSynth({
+                        oscillator: { type: "sawtooth" },
+                        filter: { Q: 2.5, type: "lowpass", rolloff: -24 },
+                        envelope: { attack: 0.005, decay: 0.14, sustain: 0.15, release: 0.12 },
+                        filterEnvelope: {
+                            attack: 0.005,
+                            decay: 0.12,
+                            sustain: 0.2,
+                            release: 0.15,
+                            baseFrequency: 95,
+                            octaves: 2.6
+                        }
+                    }).connect(this.masterOut);
+                    this.bassSynth.volume.value = -7;
+
+                    // 3. Mélodie joyeuse style marimba/xylophone cristallin
+                    this.leadSynth = new Tone.PolySynth(Tone.Synth, {
+                        oscillator: { type: "sine" },
+                        envelope: { attack: 0.004, decay: 0.18, sustain: 0.02, release: 0.25 }
+                    }).connect(this.masterOut);
+                    this.leadSynth.volume.value = -8;
+
+                    // 4. Batterie rythmique : Grosse caisse (Kick), Caisse claire (Snare), Charleston (Hi-Hat)
+                    this.kickSynth = new Tone.MembraneSynth({
+                        pitchDecay: 0.035,
+                        octaves: 5,
+                        oscillator: { type: "sine" },
+                        envelope: { attack: 0.001, decay: 0.22, sustain: 0.0, release: 0.1 }
+                    }).connect(this.masterOut);
+                    this.kickSynth.volume.value = -3;
+
+                    this.snareSynth = new Tone.NoiseSynth({
+                        noise: { type: "white" },
+                        envelope: { attack: 0.001, decay: 0.13, sustain: 0.0, release: 0.08 }
+                    }).connect(new Tone.Filter(1800, "highpass").connect(this.masterOut));
+                    this.snareSynth.volume.value = -9;
+
+                    this.hatSynth = new Tone.NoiseSynth({
+                        noise: { type: "white" },
+                        envelope: { attack: 0.001, decay: 0.035, sustain: 0.0, release: 0.02 }
+                    }).connect(new Tone.Filter(7500, "highpass").connect(this.masterOut));
+                    this.hatSynth.volume.value = -16;
+
+                    // 5. Effets sonores d'interaction (SFX)
+                    this.sfxSynth = new Tone.PolySynth(Tone.Synth, {
+                        oscillator: { type: "triangle" },
+                        envelope: { attack: 0.005, decay: 0.15, sustain: 0.05, release: 0.25 }
+                    }).connect(this.masterOut);
+                    this.sfxSynth.volume.value = -5;
+
+                    this.setupMusicLoop();
+                    this.initialized = true;
+                    if (this.musicEnabled) {
+                        Tone.Transport.start();
+                    }
+                } catch (e) {
+                    console.warn("Audio non disponible :", e);
+                }
+            }
+
+            setupMusicLoop() {
+                Tone.Transport.bpm.value = 128;
+
+                // Grille joyeuse en Do Majeur : C - G - Am - F (sur 16 double-croches par mesure)
+                const progression = [
+                    {
+                        chord: ["C4", "E4", "G4"],
+                        bass: ["C2", null, "C2", "G2", "C3", null, "G2", null, "C2", null, "E2", "G2", "C3", "B2", "A2", "G2"],
+                        lead: ["E5", null, "G5", null, "A5", null, "G5", "E5", "C5", null, "D5", "E5", "G5", null, "E5", null]
+                    },
+                    {
+                        chord: ["B3", "D4", "G4"],
+                        bass: ["G1", null, "G1", "D2", "G2", null, "D2", null, "G1", null, "B1", "D2", "G2", "F#2", "E2", "D2"],
+                        lead: ["D5", null, "G5", null, "B5", null, "A5", "G5", "D5", null, "E5", "F#5", "G5", null, "B5", null]
+                    },
+                    {
+                        chord: ["C4", "E4", "A4"],
+                        bass: ["A1", null, "A1", "E2", "A2", null, "E2", null, "A1", null, "C2", "E2", "A2", "G2", "F2", "E2"],
+                        lead: ["E5", null, "A5", null, "C6", null, "B5", "A5", "E5", null, "G5", "A5", "B5", null, "A5", null]
+                    },
+                    {
+                        chord: ["C4", "F4", "A4"],
+                        bass: ["F1", null, "F1", "C2", "F2", null, "C2", null, "F1", null, "A1", "C2", "G2", null, "B2", "D3"],
+                        lead: ["F5", null, "A5", null, "C6", null, "A5", "F5", "G5", null, "B5", null, "D6", null, "C6", null]
+                    }
+                ];
+
+                let stepIndex = 0;
+                this.musicLoop = new Tone.Loop((time) => {
+                    if (!this.musicEnabled) return;
+                    const bar = Math.floor(stepIndex / 16) % progression.length;
+                    const sixteenth = stepIndex % 16;
+                    const currentBar = progression[bar];
+
+                    // Batterie : Kick sur 0, 4, 8, 10, 12 | Snare sur 4, 12 | Hi-Hat syncopé
+                    if (sixteenth === 0 || sixteenth === 4 || sixteenth === 8 || sixteenth === 10 || sixteenth === 12) {
+                        this.kickSynth.triggerAttackRelease("C1", "16n", time);
+                    }
+                    if (sixteenth === 4 || sixteenth === 12) {
+                        this.snareSynth.triggerAttackRelease("16n", time);
+                    }
+                    if (sixteenth % 2 === 0 || sixteenth === 7 || sixteenth === 15) {
+                        const vel = (sixteenth % 4 === 2) ? 0.85 : 0.4;
+                        this.hatSynth.triggerAttackRelease("32n", time, vel);
+                    }
+
+                    // Basse groovy
+                    const bassNote = currentBar.bass[sixteenth];
+                    if (bassNote) {
+                        this.bassSynth.triggerAttackRelease(bassNote, "16n", time);
+                    }
+
+                    // Accords pétillants sur contretemps (temps 2, 6, 10, 14)
+                    if (sixteenth === 2 || sixteenth === 6 || sixteenth === 10 || sixteenth === 14) {
+                        this.pianoSynth.triggerAttackRelease(currentBar.chord, "16n", time);
+                    }
+
+                    // Mélodie joyeuse
+                    const leadNote = currentBar.lead[sixteenth];
+                    if (leadNote) {
+                        this.leadSynth.triggerAttackRelease(leadNote, "16n", time);
+                    }
+
+                    stepIndex++;
+                }, "16n").start(0);
+            }
+
+            toggleMusic() {
+                this.musicEnabled = !this.musicEnabled;
+                if (this.initialized) {
+                    if (this.musicEnabled) {
+                        Tone.Transport.start();
+                    } else {
+                        Tone.Transport.pause();
+                    }
+                }
+                return this.musicEnabled;
+            }
+
+            toggleSfx() {
+                this.sfxEnabled = !this.sfxEnabled;
+                return this.sfxEnabled;
+            }
+
+            playSlide() {
+                if (!this.initialized || !this.sfxEnabled) return;
+                const now = Tone.now();
+                this.sfxSynth.triggerAttackRelease("C5", "16n", now);
+                this.sfxSynth.triggerAttackRelease("G5", "16n", now + 0.05);
+            }
+
+            playBlocked() {
+                if (!this.initialized || !this.sfxEnabled) return;
+                const now = Tone.now();
+                this.sfxSynth.triggerAttackRelease("E3", "16n", now);
+                this.sfxSynth.triggerAttackRelease("Eb3", "16n", now + 0.06);
+            }
+
+            playHint() {
+                if (!this.initialized || !this.sfxEnabled) return;
+                const now = Tone.now();
+                this.sfxSynth.triggerAttackRelease(["E5", "B5"], "8n", now);
+            }
+
+            playVictory() {
+                if (!this.initialized || !this.sfxEnabled) return;
+                const now = Tone.now();
+                const notes = ["C5", "E5", "G5", "C6", "E6"];
+                notes.forEach((n, i) => {
+                    this.sfxSynth.triggerAttackRelease(n, "8n", now + i * 0.08);
+                });
+            }
+
+            playGameOver() {
+                if (!this.initialized || !this.sfxEnabled) return;
+                const now = Tone.now();
+                const notes = ["G4", "F#4", "F4", "E4", "C4"];
+                notes.forEach((n, i) => {
+                    this.sfxSynth.triggerAttackRelease(n, "8n", now + i * 0.11);
+                });
+            }
+        }
+
+        /**
+         * Géométrie et Logique Topologique du Cube 3D
+         * Faces : 0:+X, 1:-X, 2:+Y, 3:-Y, 4:+Z, 5:-Z
+         */
+        const FACE_NORMALS = [
+            new THREE.Vector3(1, 0, 0),
+            new THREE.Vector3(-1, 0, 0),
+            new THREE.Vector3(0, 1, 0),
+            new THREE.Vector3(0, -1, 0),
+            new THREE.Vector3(0, 0, 1),
+            new THREE.Vector3(0, 0, -1)
+        ];
+
+        // Repères locaux (u, v) orthonormés directs pour chaque face : u × v = normal
+        const FACE_BASES = [
+            { u: new THREE.Vector3(0, 0, -1), v: new THREE.Vector3(0, 1, 0) }, // +X
+            { u: new THREE.Vector3(0, 0, 1),  v: new THREE.Vector3(0, 1, 0) }, // -X
+            { u: new THREE.Vector3(1, 0, 0),  v: new THREE.Vector3(0, 0, -1) }, // +Y
+            { u: new THREE.Vector3(1, 0, 0),  v: new THREE.Vector3(0, 0, 1) }, // -Y
+            { u: new THREE.Vector3(1, 0, 0),  v: new THREE.Vector3(0, 1, 0) }, // +Z
+            { u: new THREE.Vector3(-1, 0, 0), v: new THREE.Vector3(0, 1, 0) }  // -Z
+        ];
+
+        // Palette de couleurs vives et contrastées pour les flèches
+        const ARROW_PALETTE = [
+            0xf59e0b, // Ambre
+            0x10b981, // Émeraude
+            0x38bdf8, // Bleu ciel
+            0xf43f5e, // Rose corail
+            0xa855f7, // Violet
+            0xec4899, // Magenta
+            0x84cc16, // Lime
+            0xf97316, // Orange vif
+            0x14b8a6, // Turquoise
+            0xeab308  // Jaune or
+        ];
+
+        class ArrowCubeGame {
+            constructor() {
+                this.level = 1;
+                this.gridSize = 14;
+                this.cubeHalf = 1.65;
+                this.snakes = [];
+                this.exitingSnakes = [];
+                this.particles = [];
+                this.confetti = [];
+                this.isDragging = false;
+                this.dragMoved = false;
+                this.prevPointer = { x: 0, y: 0 };
+                this.angularVelocity = { x: 0.002, y: 0.004 };
+                this.hintSnake = null;
+                this.hintTimer = 0;
+                this.targetCubeQuat = null;
+                this.blockedCount = 0;
+                this.maxBlockedAllowed = 4;
+                this.isGameOver = false;
+                this.score = 0;
+                this.hintsPerLife = 3;
+                this.hintsLeft = 3;
+                this.lastEscapeTimestamp = 0;
+
+                // Gestion du zoom fluide (pincement tactile + molette)
+                this.targetCameraZ = 6.8;
+                this.minCameraZ = 3.4;
+                this.maxCameraZ = 11.5;
+                this.isPinching = false;
+                this.prevPinchDist = 0;
+
+                this.sound = new SoundEngine();
+                this.initThree();
+                this.initConfetti();
+                this.bindEvents();
+                this.loadLevel(this.level);
+            }
+
+            initThree() {
+                this.container = document.getElementById("canvas-container");
+                this.scene = new THREE.Scene();
+
+                this.camera = new THREE.PerspectiveCamera(
+                    42,
+                    window.innerWidth / window.innerHeight,
+                    0.1,
+                    100
+                );
+                this.camera.position.set(0, 0, 6.8);
+
+                this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+                this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                this.container.appendChild(this.renderer.domElement);
+
+                // Éclairage doux et homogène
+                const ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
+                this.scene.add(ambientLight);
+
+                const dirLight1 = new THREE.DirectionalLight(0xffffff, 0.55);
+                dirLight1.position.set(5, 8, 7);
+                this.scene.add(dirLight1);
+
+                const dirLight2 = new THREE.DirectionalLight(0x93c5fd, 0.35);
+                dirLight2.position.set(-6, -5, -4);
+                this.scene.add(dirLight2);
+
+                // Groupe principal pivotable
+                this.cubeGroup = new THREE.Group();
+                this.cubeGroup.rotation.set(0.45, -0.65, 0);
+                this.scene.add(this.cubeGroup);
+
+                this.arrowsGroup = new THREE.Group();
+                this.cubeGroup.add(this.arrowsGroup);
+
+                this.particlesGroup = new THREE.Group();
+                this.cubeGroup.add(this.particlesGroup);
+
+                this.raycaster = new THREE.Raycaster();
+                this.pointerNDC = new THREE.Vector2();
+            }
+
+            initConfetti() {
+                this.confettiCanvas = document.getElementById("confetti-canvas");
+                this.confettiCtx = this.confettiCanvas.getContext("2d");
+                this.resizeConfetti();
+            }
+
+            resizeConfetti() {
+                if (!this.confettiCanvas) return;
+                this.confettiCanvas.width = window.innerWidth;
+                this.confettiCanvas.height = window.innerHeight;
+            }
+
+            spawnConfettiBurst() {
+                const colors = ["#f59e0b", "#10b981", "#38bdf8", "#f43f5e", "#a855f7", "#fde047"];
+                for (let i = 0; i < 110; i++) {
+                    this.confetti.push({
+                        x: window.innerWidth * 0.5 + (Math.random() - 0.5) * 200,
+                        y: window.innerHeight * 0.45,
+                        vx: (Math.random() - 0.5) * 14,
+                        vy: -Math.random() * 12 - 4,
+                        size: Math.random() * 7 + 4,
+                        color: colors[Math.floor(Math.random() * colors.length)],
+                        rot: Math.random() * Math.PI * 2,
+                        vRot: (Math.random() - 0.5) * 0.25,
+                        life: 1.0
+                    });
+                }
+            }
+
+            updateConfetti() {
+                const ctx = this.confettiCtx;
+                if (!ctx) return;
+                ctx.clearRect(0, 0, this.confettiCanvas.width, this.confettiCanvas.height);
+
+                for (let i = this.confetti.length - 1; i >= 0; i--) {
+                    const c = this.confetti[i];
+                    c.x += c.vx;
+                    c.y += c.vy;
+                    c.vy += 0.32;
+                    c.vx *= 0.985;
+                    c.rot += c.vRot;
+                    c.life -= 0.011;
+
+                    if (c.life <= 0 || c.y > this.confettiCanvas.height + 30) {
+                        this.confetti.splice(i, 1);
+                        continue;
+                    }
+
+                    ctx.save();
+                    ctx.translate(c.x, c.y);
+                    ctx.rotate(c.rot);
+                    ctx.globalAlpha = Math.max(0, c.life);
+                    ctx.fillStyle = c.color;
+                    ctx.fillRect(-c.size / 2, -c.size / 2, c.size, c.size * 0.6);
+                    ctx.restore();
+                }
+            }
+
+            /**
+             * Construit le corps du cube avec quadrillage fin sur ses 6 faces
+             */
+            buildCubeMesh() {
+                if (this.coreCubeMesh) {
+                    this.cubeGroup.remove(this.coreCubeMesh);
+                }
+                if (this.gridLinesMesh) {
+                    this.cubeGroup.remove(this.gridLinesMesh);
+                }
+
+                const size = this.cubeHalf * 2;
+                const geom = new THREE.BoxGeometry(size, size, size);
+                const mat = new THREE.MeshStandardMaterial({
+                    color: 0x0f172a,
+                    roughness: 0.45,
+                    metalness: 0.15
+                });
+                this.coreCubeMesh = new THREE.Mesh(geom, mat);
+                this.cubeGroup.add(this.coreCubeMesh);
+
+                // Quadrillage sur les 6 faces
+                const points = [];
+                const N = this.gridSize;
+                const step = size / N;
+                const eps = 0.002;
+
+                for (let f = 0; f < 6; f++) {
+                    const normal = FACE_NORMALS[f];
+                    const { u, v } = FACE_BASES[f];
+                    const center = normal.clone().multiplyScalar(this.cubeHalf + eps);
+
+                    for (let i = 0; i <= N; i++) {
+                        const offset = -this.cubeHalf + i * step;
+                        const p1 = center.clone().addScaledVector(u, offset).addScaledVector(v, -this.cubeHalf);
+                        const p2 = center.clone().addScaledVector(u, offset).addScaledVector(v, this.cubeHalf);
+                        points.push(p1, p2);
+
+                        const p3 = center.clone().addScaledVector(v, offset).addScaledVector(u, -this.cubeHalf);
+                        const p4 = center.clone().addScaledVector(v, offset).addScaledVector(u, this.cubeHalf);
+                        points.push(p3, p4);
+                    }
+                }
+
+                const gridGeom = new THREE.BufferGeometry().setFromPoints(points);
+                const gridMat = new THREE.LineBasicMaterial({
+                    color: 0x334155,
+                    transparent: true,
+                    opacity: 0.55
+                });
+                this.gridLinesMesh = new THREE.LineSegments(gridGeom, gridMat);
+                this.cubeGroup.add(this.gridLinesMesh);
+            }
+
+            /**
+             * Convertit une cellule (face, col, row) en position 3D exacte sur la surface du cube
+             */
+            cellToWorldPos(face, col, row, elevation = 0.012) {
+                const N = this.gridSize;
+                const size = this.cubeHalf * 2;
+                const cellSize = size / N;
+                const uCoord = -this.cubeHalf + (col + 0.5) * cellSize;
+                const vCoord = -this.cubeHalf + (row + 0.5) * cellSize;
+
+                const normal = FACE_NORMALS[face];
+                const { u, v } = FACE_BASES[face];
+
+                return new THREE.Vector3()
+                    .addScaledVector(normal, this.cubeHalf + elevation)
+                    .addScaledVector(u, uCoord)
+                    .addScaledVector(v, vCoord);
+            }
+
+            /**
+             * Calcule la cellule voisine sur le cube (en gérant le franchissement des arêtes à 90°)
+             */
+            stepCell(face, col, row, dir) {
+                const N = this.gridSize;
+                const du = [1, 0, -1, 0][dir];
+                const dv = [0, 1, 0, -1][dir];
+                const nCol = col + du;
+                const nRow = row + dv;
+
+                if (nCol >= 0 && nCol < N && nRow >= 0 && nRow < N) {
+                    return { face, col: nCol, row: nRow, dir };
+                }
+
+                const { u, v } = FACE_BASES[face];
+                const oldNormal = FACE_NORMALS[face];
+
+                const moveVec = new THREE.Vector3()
+                    .addScaledVector(u, du)
+                    .addScaledVector(v, dv)
+                    .normalize();
+
+                let nextFace = 0;
+                for (let f = 0; f < 6; f++) {
+                    if (FACE_NORMALS[f].distanceToSquared(moveVec) < 0.01) {
+                        nextFace = f;
+                        break;
+                    }
+                }
+
+                const nextMoveVec = oldNormal.clone().negate();
+                const nextBasis = FACE_BASES[nextFace];
+
+                let nextDir = 0;
+                const dirCandidates = [
+                    nextBasis.u.clone(),
+                    nextBasis.v.clone(),
+                    nextBasis.u.clone().negate(),
+                    nextBasis.v.clone().negate()
+                ];
+                for (let d = 0; d < 4; d++) {
+                    if (dirCandidates[d].distanceToSquared(nextMoveVec) < 0.01) {
+                        nextDir = d;
+                        break;
+                    }
+                }
+
+                const size = this.cubeHalf * 2;
+                const cellSize = size / N;
+                const uCoord = -this.cubeHalf + (col + 0.5) * cellSize;
+                const vCoord = -this.cubeHalf + (row + 0.5) * cellSize;
+                const edgePos = new THREE.Vector3()
+                    .addScaledVector(oldNormal, this.cubeHalf)
+                    .addScaledVector(u, uCoord)
+                    .addScaledVector(v, vCoord)
+                    .addScaledVector(moveVec, cellSize * 0.5);
+
+                const projU = edgePos.dot(nextBasis.u);
+                const projV = edgePos.dot(nextBasis.v);
+
+                let nextCol = Math.floor((projU + this.cubeHalf) / cellSize);
+                let nextRow = Math.floor((projV + this.cubeHalf) / cellSize);
+                nextCol = Math.max(0, Math.min(N - 1, nextCol));
+                nextRow = Math.max(0, Math.min(N - 1, nextRow));
+
+                return { face: nextFace, col: nextCol, row: nextRow, dir: nextDir };
+            }
+
+            /**
+             * Vérifie si un serpent a la voie libre devant sa tête jusqu'au bord de sa face actuelle
+             */
+            isSnakeFree(snake, occupiedMap) {
+                const head = snake.cells[snake.cells.length - 1];
+                const dir = snake.headDir;
+                const N = this.gridSize;
+                const du = [1, 0, -1, 0][dir];
+                const dv = [0, 1, 0, -1][dir];
+
+                let c = head.col + du;
+                let r = head.row + dv;
+
+                while (c >= 0 && c < N && r >= 0 && r < N) {
+                    const key = `${head.face}:${c}:${r}`;
+                    const occupant = occupiedMap.get(key);
+                    if (occupant && occupant !== snake.id) {
+                        return false;
+                    }
+                    c += du;
+                    r += dv;
+                }
+                return true;
+            }
+
+            /**
+             * Vérifie que la trajectoire devant la tête du serpent ne croise pas son propre corps
+             */
+            doesSnakeSelfBlock(snake) {
+                const head = snake.cells[snake.cells.length - 1];
+                const dir = snake.headDir;
+                const N = this.gridSize;
+                const du = [1, 0, -1, 0][dir];
+                const dv = [0, 1, 0, -1][dir];
+
+                const selfCells = new Set(snake.cells.map(cell => `${cell.face}:${cell.col}:${cell.row}`));
+                let c = head.col + du;
+                let r = head.row + dv;
+
+                while (c >= 0 && c < N && r >= 0 && r < N) {
+                    if (selfCells.has(`${head.face}:${c}:${r}`)) {
+                        return true;
+                    }
+                    c += du;
+                    r += dv;
+                }
+                return false;
+            }
+
+            /**
+             * Génère un niveau 100 % résoluble sans auto-blocage visuel
+             */
+            generateSolvableCubeLevel(level) {
+                const N = Math.min(22, 14 + Math.floor((level - 1) / 2) * 2);
+                this.gridSize = N;
+
+                const totalCells = 6 * N * N;
+                const occupied = new Map();
+                const snakes = [];
+
+                const targetCoverage = 0.78;
+                const maxAttempts = 4500;
+                let attempts = 0;
+
+                while (occupied.size < totalCells * targetCoverage && attempts < maxAttempts) {
+                    attempts++;
+
+                    const startFace = Math.floor(Math.random() * 6);
+                    const startCol = Math.floor(Math.random() * N);
+                    const startRow = Math.floor(Math.random() * N);
+                    const startKey = `${startFace}:${startCol}:${startRow}`;
+                    if (occupied.has(startKey)) continue;
+
+                    const desiredLen = Math.floor(Math.random() * 14) + 5;
+                    const cells = [{ face: startFace, col: startCol, row: startRow }];
+                    const localSet = new Set([startKey]);
+
+                    let curFace = startFace;
+                    let curCol = startCol;
+                    let curRow = startRow;
+                    let curDir = Math.floor(Math.random() * 4);
+
+                    for (let step = 1; step < desiredLen; step++) {
+                        const candidates = [curDir];
+                        if (Math.random() < 0.28) {
+                            const turn = Math.random() < 0.5 ? (curDir + 1) % 4 : (curDir + 3) % 4;
+                            candidates.unshift(turn);
+                        } else {
+                            candidates.push((curDir + 1) % 4, (curDir + 3) % 4);
+                        }
+
+                        let moved = false;
+                        for (const d of candidates) {
+                            const next = this.stepCell(curFace, curCol, curRow, d);
+                            const k = `${next.face}:${next.col}:${next.row}`;
+                            if (!occupied.has(k) && !localSet.has(k)) {
+                                let touchesSelf = false;
+                                for (let prevIdx = 0; prevIdx < cells.length - 1; prevIdx++) {
+                                    const prevCell = cells[prevIdx];
+                                    if (
+                                        prevCell.face === next.face &&
+                                        Math.abs(prevCell.col - next.col) + Math.abs(prevCell.row - next.row) <= 1
+                                    ) {
+                                        touchesSelf = true;
+                                        break;
+                                    }
+                                }
+                                if (touchesSelf) continue;
+
+                                cells.push({ face: next.face, col: next.col, row: next.row });
+                                localSet.add(k);
+                                curFace = next.face;
+                                curCol = next.col;
+                                curRow = next.row;
+                                curDir = next.dir;
+                                moved = true;
+                                break;
+                            }
+                        }
+                        if (!moved) break;
+                    }
+
+                    const minLen = attempts > maxAttempts * 0.65 ? 2 : 3;
+                    if (cells.length < minLen) continue;
+
+                    const candidateSnake = {
+                        id: snakes.length + 1,
+                        cells,
+                        headDir: curDir,
+                        color: ARROW_PALETTE[snakes.length % ARROW_PALETTE.length]
+                    };
+
+                    if (this.doesSnakeSelfBlock(candidateSnake)) continue;
+
+                    for (const k of localSet) occupied.set(k, candidateSnake.id);
+                    snakes.push(candidateSnake);
+
+                    if (!this.verifySolvable(snakes)) {
+                        snakes.pop();
+                        for (const k of localSet) occupied.delete(k);
+                    }
+                }
+
+                return snakes;
+            }
+
+            /**
+             * Vérifie par simulation gloutonne qu'il existe toujours un ordre de sortie complet
+             */
+            verifySolvable(snakesList) {
+                const remaining = new Set(snakesList);
+                const occ = new Map();
+                for (const s of snakesList) {
+                    for (const c of s.cells) {
+                        occ.set(`${c.face}:${c.col}:${c.row}`, s.id);
+                    }
+                }
+
+                let progress = true;
+                while (remaining.size > 0 && progress) {
+                    progress = false;
+                    for (const s of remaining) {
+                        if (this.isSnakeFree(s, occ)) {
+                            remaining.delete(s);
+                            for (const c of s.cells) {
+                                occ.delete(`${c.face}:${c.col}:${c.row}`);
+                            }
+                            progress = true;
+                        }
+                    }
+                }
+                return remaining.size === 0;
+            }
+
+            /**
+             * Calcule la normale d'un point 3D situé sur la surface du cube
+             */
+            getSurfaceNormal(pos) {
+                const ax = Math.abs(pos.x);
+                const ay = Math.abs(pos.y);
+                const az = Math.abs(pos.z);
+                if (ax >= ay && ax >= az) return new THREE.Vector3(Math.sign(pos.x) || 1, 0, 0);
+                if (ay >= ax && ay >= az) return new THREE.Vector3(0, Math.sign(pos.y) || 1, 0);
+                return new THREE.Vector3(0, 0, Math.sign(pos.z) || 1);
+            }
+
+            /**
+             * Construit la géométrie d'un ruban plat (corps + tête + arrondis) avec une largeur donnée
+             */
+            buildSnakeRibbonGeometry(pts, halfWidth, cellSize, headScale = 1.0, zLift = 0.0) {
+                const vertices = [];
+                const normals = [];
+                const indices = [];
+
+                const liftPoint = (p) => {
+                    if (zLift === 0) return p.clone();
+                    const n = this.getSurfaceNormal(p);
+                    return p.clone().addScaledVector(n, zLift);
+                };
+
+                const liftedPts = pts.map(liftPoint);
+
+                for (let i = 0; i < liftedPts.length - 1; i++) {
+                    const a = liftedPts[i];
+                    const b = liftedPts[i + 1];
+                    const seg = b.clone().sub(a);
+                    const len = seg.length();
+                    if (len < 1e-5) continue;
+
+                    const dir = seg.clone().divideScalar(len);
+                    const mid = a.clone().add(b).multiplyScalar(0.5);
+                    const n = this.getSurfaceNormal(mid);
+                    const side = new THREE.Vector3().crossVectors(n, dir).normalize();
+
+                    let endPt = b.clone();
+                    if (i === liftedPts.length - 2) {
+                        const trim = Math.min(len * 0.45, cellSize * 0.28);
+                        endPt.addScaledVector(dir, -trim);
+                    }
+
+                    const baseIdx = vertices.length / 3;
+                    const p0 = a.clone().addScaledVector(side, halfWidth);
+                    const p1 = a.clone().addScaledVector(side, -halfWidth);
+                    const p2 = endPt.clone().addScaledVector(side, -halfWidth);
+                    const p3 = endPt.clone().addScaledVector(side, halfWidth);
+
+                    [p0, p1, p2, p3].forEach(v => {
+                        vertices.push(v.x, v.y, v.z);
+                        normals.push(n.x, n.y, n.z);
+                    });
+
+                    indices.push(baseIdx, baseIdx + 1, baseIdx + 2);
+                    indices.push(baseIdx, baseIdx + 2, baseIdx + 3);
+                }
+
+                const isEdgePoint = (p) => {
+                    const threshold = this.cubeHalf - 1e-4;
+                    let axesOnFace = 0;
+                    if (Math.abs(p.x) >= threshold) axesOnFace++;
+                    if (Math.abs(p.y) >= threshold) axesOnFace++;
+                    if (Math.abs(p.z) >= threshold) axesOnFace++;
+                    return axesOnFace >= 2;
+                };
+
+                const appendRoundCap = (center, n) => {
+                    if (isEdgePoint(center)) return;
+                    const ref = Math.abs(n.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+                    const uAxis = new THREE.Vector3().crossVectors(n, ref).normalize();
+                    const vAxis = new THREE.Vector3().crossVectors(n, uAxis).normalize();
+                    const segments = 12;
+                    const centerIdx = vertices.length / 3;
+                    vertices.push(center.x, center.y, center.z);
+                    normals.push(n.x, n.y, n.z);
+
+                    for (let s = 0; s <= segments; s++) {
+                        const ang = (s / segments) * Math.PI * 2;
+                        const pt = center.clone()
+                            .addScaledVector(uAxis, Math.cos(ang) * halfWidth)
+                            .addScaledVector(vAxis, Math.sin(ang) * halfWidth);
+                        vertices.push(pt.x, pt.y, pt.z);
+                        normals.push(n.x, n.y, n.z);
+                        if (s > 0) {
+                            indices.push(centerIdx, centerIdx + s, centerIdx + s + 1);
+                        }
+                    }
+                };
+
+                appendRoundCap(liftedPts[0], this.getSurfaceNormal(liftedPts[0]));
+                for (let i = 1; i < liftedPts.length - 1; i++) {
+                    appendRoundCap(liftedPts[i], this.getSurfaceNormal(liftedPts[i]));
+                }
+
+                const headTip = liftedPts[liftedPts.length - 1];
+                const prevPt = liftedPts[liftedPts.length - 2];
+                const headTangent = headTip.clone().sub(prevPt).normalize();
+                const headNormal = this.getSurfaceNormal(headTip);
+
+                this.appendSnakeHeadGeometry(
+                    vertices,
+                    normals,
+                    indices,
+                    headTip,
+                    headTangent,
+                    headNormal,
+                    cellSize * headScale
+                );
+
+                const geom = new THREE.BufferGeometry();
+                geom.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+                geom.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+                geom.setIndex(indices);
+                geom.computeBoundingSphere();
+                return geom;
+            }
+
+            /**
+             * Construit le maillage 3D fin et plat d'un serpentin épousant les faces du cube à 90° net avec effet néon
+             */
+            createSnakeMesh(snake) {
+                const group = new THREE.Group();
+                const N = this.gridSize;
+                const cellSize = (this.cubeHalf * 2) / N;
+                const halfWidth = cellSize * 0.14;
+                const elevation = 0.011;
+
+                const mat = new THREE.MeshStandardMaterial({
+                    color: snake.color,
+                    emissive: snake.color,
+                    emissiveIntensity: 0.38,
+                    roughness: 0.25,
+                    metalness: 0.05,
+                    side: THREE.DoubleSide
+                });
+
+                // Construction de la polyligne 3D avec angle droit net (sans biseau à 45°) sur chaque arête
+                const pts = [];
+                for (let i = 0; i < snake.cells.length; i++) {
+                    const c = snake.cells[i];
+                    const p = this.cellToWorldPos(c.face, c.col, c.row, elevation);
+
+                    if (i > 0) {
+                        const prev = snake.cells[i - 1];
+                        if (prev.face !== c.face) {
+                            const pPrev = this.cellToWorldPos(prev.face, prev.col, prev.row, elevation);
+                            const nPrev = FACE_NORMALS[prev.face];
+                            const nCurr = FACE_NORMALS[c.face];
+
+                            // Point d'angle droit exact à l'intersection des deux plans décalés de `elevation`
+                            const corner = pPrev.clone().add(p).multiplyScalar(0.5);
+                            const targetDist = this.cubeHalf + elevation;
+                            if (Math.abs(nPrev.x) > 0.5) corner.x = Math.sign(nPrev.x) * targetDist;
+                            if (Math.abs(nPrev.y) > 0.5) corner.y = Math.sign(nPrev.y) * targetDist;
+                            if (Math.abs(nPrev.z) > 0.5) corner.z = Math.sign(nPrev.z) * targetDist;
+
+                            if (Math.abs(nCurr.x) > 0.5) corner.x = Math.sign(nCurr.x) * targetDist;
+                            if (Math.abs(nCurr.y) > 0.5) corner.y = Math.sign(nCurr.y) * targetDist;
+                            if (Math.abs(nCurr.z) > 0.5) corner.z = Math.sign(nCurr.z) * targetDist;
+
+                            pts.push(corner);
+                        }
+                    }
+                    pts.push(p);
+                }
+
+                snake.worldPoints = pts;
+
+                // 1. Lueur externe néon (halo diffus de la même couleur que le serpent)
+                const outerGlowGeom = this.buildSnakeRibbonGeometry(
+                    pts,
+                    halfWidth * 1.95,
+                    cellSize,
+                    1.28,
+                    -0.002
+                );
+                const outerGlowMat = new THREE.MeshBasicMaterial({
+                    color: snake.color,
+                    transparent: true,
+                    opacity: 0.26,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false,
+                    side: THREE.DoubleSide
+                });
+                const outerGlowMesh = new THREE.Mesh(outerGlowGeom, outerGlowMat);
+                outerGlowMesh.renderOrder = 1;
+                group.add(outerGlowMesh);
+
+                // 2. Corps principal coloré
+                const bodyGeom = this.buildSnakeRibbonGeometry(pts, halfWidth, cellSize, 1.0, 0);
+                const bodyMesh = new THREE.Mesh(bodyGeom, mat);
+                bodyMesh.userData.snake = snake;
+                bodyMesh.renderOrder = 2;
+                group.add(bodyMesh);
+
+                // 3. Lueur interne pâle (cœur lumineux pastel/blanc teinté de la couleur du serpent)
+                const coreColor = new THREE.Color(snake.color).lerp(new THREE.Color(0xffffff), 0.72);
+                const innerCoreGeom = this.buildSnakeRibbonGeometry(
+                    pts,
+                    halfWidth * 0.42,
+                    cellSize,
+                    0.62,
+                    0.0018
+                );
+                const innerCoreMat = new THREE.MeshBasicMaterial({
+                    color: coreColor,
+                    transparent: true,
+                    opacity: 0.85,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false,
+                    side: THREE.DoubleSide
+                });
+                const innerCoreMesh = new THREE.Mesh(innerCoreGeom, innerCoreMat);
+                innerCoreMesh.renderOrder = 3;
+                group.add(innerCoreMesh);
+
+                const headTip = pts[pts.length - 1];
+                const prevPt = pts[pts.length - 2];
+                const headTangent = headTip.clone().sub(prevPt).normalize();
+                const headNormal = this.getSurfaceNormal(headTip);
+
+                // Détails de la tête (yeux et langue fourchue sous la mâchoire)
+                const headDetails = this.createSnakeHeadDetails(headTip, headTangent, headNormal, cellSize);
+                group.add(headDetails);
+                snake.headDetails = headDetails;
+
+                // Maillage invisible légèrement élargi pour une sélection tactile confortable
+                const hitVertices = [];
+                const hitIndices = [];
+                const hitHalfW = cellSize * 0.34;
+
+                for (let i = 0; i < pts.length - 1; i++) {
+                    const a = pts[i];
+                    const b = pts[i + 1];
+                    const seg = b.clone().sub(a);
+                    const len = seg.length();
+                    if (len < 1e-5) continue;
+
+                    const dir = seg.clone().divideScalar(len);
+                    const mid = a.clone().add(b).multiplyScalar(0.5);
+                    const n = this.getSurfaceNormal(mid);
+                    const side = new THREE.Vector3().crossVectors(n, dir).normalize();
+
+                    const baseIdx = hitVertices.length / 3;
+                    const p0 = a.clone().addScaledVector(side, hitHalfW);
+                    const p1 = a.clone().addScaledVector(side, -hitHalfW);
+                    const p2 = b.clone().addScaledVector(side, -hitHalfW);
+                    const p3 = b.clone().addScaledVector(side, hitHalfW);
+
+                    [p0, p1, p2, p3].forEach(v => hitVertices.push(v.x, v.y, v.z));
+                    hitIndices.push(baseIdx, baseIdx + 1, baseIdx + 2);
+                    hitIndices.push(baseIdx, baseIdx + 2, baseIdx + 3);
+                }
+
+                const hitGeom = new THREE.BufferGeometry();
+                hitGeom.setAttribute("position", new THREE.Float32BufferAttribute(hitVertices, 3));
+                hitGeom.setIndex(hitIndices);
+                const hitMat = new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide });
+                const hitMesh = new THREE.Mesh(hitGeom, hitMat);
+                hitMesh.userData.snake = snake;
+                group.add(hitMesh);
+
+                snake.meshGroup = group;
+                snake.outerGlowMesh = outerGlowMesh;
+                snake.bodyMesh = bodyMesh;
+                snake.innerCoreMesh = innerCoreMesh;
+                snake.hitMesh = hitMesh;
+                snake.material = mat;
+
+                return group;
+            }
+
+            /**
+             * Ajoute la géométrie 3D de la tête de serpent au maillage
+             */
+            appendSnakeHeadGeometry(vertices, normals, indices, center, tangent, normal, cellSize) {
+                const right = new THREE.Vector3().crossVectors(tangent, normal).normalize();
+                const headLen = cellSize * 0.42;
+                const cheekWidth = cellSize * 0.24;
+                const neckWidth = cellSize * 0.14;
+                const tipWidth = cellSize * 0.07;
+
+                const pNeckL = center.clone().addScaledVector(tangent, -headLen * 0.45).addScaledVector(right, -neckWidth);
+                const pNeckR = center.clone().addScaledVector(tangent, -headLen * 0.45).addScaledVector(right, neckWidth);
+                const pCheekL = center.clone().addScaledVector(tangent, -headLen * 0.05).addScaledVector(right, -cheekWidth);
+                const pCheekR = center.clone().addScaledVector(tangent, -headLen * 0.05).addScaledVector(right, cheekWidth);
+                const pSnoutL = center.clone().addScaledVector(tangent, headLen * 0.48).addScaledVector(right, -tipWidth);
+                const pSnoutR = center.clone().addScaledVector(tangent, headLen * 0.48).addScaledVector(right, tipWidth);
+                const pTip = center.clone().addScaledVector(tangent, headLen * 0.56);
+
+                const baseIdx = vertices.length / 3;
+                const pts = [pNeckL, pNeckR, pCheekR, pCheekL, pSnoutR, pSnoutL, pTip];
+                pts.forEach(p => {
+                    vertices.push(p.x, p.y, p.z);
+                    normals.push(normal.x, normal.y, normal.z);
+                });
+
+                indices.push(baseIdx, baseIdx + 1, baseIdx + 2);
+                indices.push(baseIdx, baseIdx + 2, baseIdx + 3);
+                indices.push(baseIdx + 3, baseIdx + 2, baseIdx + 4);
+                indices.push(baseIdx + 3, baseIdx + 4, baseIdx + 5);
+                indices.push(baseIdx + 5, baseIdx + 4, baseIdx + 6);
+            }
+
+            /**
+             * Crée les yeux latéraux et la langue fourchue située sous la mâchoire
+             */
+            createSnakeHeadDetails(center, tangent, normal, cellSize) {
+                const details = new THREE.Group();
+
+                // Yeux blancs + pupilles sombres de chaque côté de la tête
+                const eyeRadius = cellSize * 0.068;
+                const pupilRadius = cellSize * 0.036;
+                const eyeGeom = new THREE.CircleGeometry(eyeRadius, 12);
+                const pupilGeom = new THREE.CircleGeometry(pupilRadius, 10);
+
+                const eyeMat = new THREE.MeshBasicMaterial({
+                    color: 0xffffff,
+                    side: THREE.DoubleSide,
+                    polygonOffset: true,
+                    polygonOffsetFactor: -2,
+                    polygonOffsetUnits: -2
+                });
+                const pupilMat = new THREE.MeshBasicMaterial({
+                    color: 0x090d16,
+                    side: THREE.DoubleSide,
+                    polygonOffset: true,
+                    polygonOffsetFactor: -3,
+                    polygonOffsetUnits: -3
+                });
+
+                const eyeForward = cellSize * 0.03;
+                const eyeSide = cellSize * 0.145;
+                const eyeZ = cellSize * 0.025;
+
+                [-1, 1].forEach(sideSign => {
+                    const eye = new THREE.Mesh(eyeGeom, eyeMat);
+                    eye.position.set(sideSign * eyeSide, eyeForward, eyeZ);
+                    eye.renderOrder = 3;
+
+                    const pupil = new THREE.Mesh(pupilGeom, pupilMat);
+                    pupil.position.set(sideSign * eyeSide, eyeForward + cellSize * 0.015, eyeZ + cellSize * 0.008);
+                    pupil.renderOrder = 4;
+
+                    details.add(eye, pupil);
+                });
+
+                // Langue fourchue rouge placée SOUS la tête (entre le cube et la mâchoire)
+                const tShape = new THREE.Shape();
+                const w = cellSize * 0.024;
+                const baseStart = cellSize * 0.04;
+                const forkStart = cellSize * 0.30;
+                const forkTip = cellSize * 0.42;
+                const forkSpread = cellSize * 0.068;
+
+                tShape.moveTo(-w, baseStart);
+                tShape.lineTo(w, baseStart);
+                tShape.lineTo(w, forkStart);
+                tShape.lineTo(forkSpread, forkTip);
+                tShape.lineTo(forkSpread - w * 1.1, forkTip);
+                tShape.lineTo(0, forkStart + cellSize * 0.035);
+                tShape.lineTo(-forkSpread + w * 1.1, forkTip);
+                tShape.lineTo(-forkSpread, forkTip);
+                tShape.lineTo(-w, forkStart);
+                tShape.closePath();
+
+                const tongueGeom = new THREE.ShapeGeometry(tShape);
+                const tongueMat = new THREE.MeshBasicMaterial({
+                    color: 0xf43f5e,
+                    side: THREE.DoubleSide,
+                    polygonOffset: true,
+                    polygonOffsetFactor: -1,
+                    polygonOffsetUnits: -1
+                });
+                const tongueMesh = new THREE.Mesh(tongueGeom, tongueMat);
+                // Négatif en Z local => sous la surface supérieure de la tête
+                tongueMesh.position.set(0, 0, -cellSize * 0.018);
+                tongueMesh.renderOrder = 1;
+                details.add(tongueMesh);
+
+                details.userData.tongueMesh = tongueMesh;
+                details.userData.tongueState = {
+                    active: false,
+                    timer: Math.random() * 2.5,
+                    duration: 0.35,
+                    flickPhase: Math.random() * Math.PI * 2
+                };
+
+                this.updateSnakeHeadDetailsTransform(details, center, tangent, normal);
+                return details;
+            }
+
+            /**
+             * Aligne les yeux et la langue avec l'orientation exacte de la tête du serpent
+             */
+            updateSnakeHeadDetailsTransform(details, center, tangent, normal) {
+                const right = new THREE.Vector3().crossVectors(tangent, normal).normalize();
+                const basisMat = new THREE.Matrix4().makeBasis(right, tangent, normal);
+                details.position.copy(center);
+                details.quaternion.setFromRotationMatrix(basisMat);
+            }
+
+            /**
+             * Charge ou génère un niveau complet
+             */
+            loadLevel(levelNum) {
+                this.level = levelNum;
+                this.isGameOver = false;
+                this.blockedCount = 0;
+                this.hintsLeft = this.hintsPerLife;
+                this.lastEscapeTimestamp = performance.now();
+                if (levelNum === 1) {
+                    this.score = 0;
+                }
+                this.hintSnake = null;
+                this.hintTimer = 0;
+                this.targetCubeQuat = null;
+                this.exitingSnakes = [];
+
+                while (this.arrowsGroup.children.length > 0) {
+                    const child = this.arrowsGroup.children[0];
+                    this.arrowsGroup.remove(child);
+                }
+
+                this.snakes = this.generateSolvableCubeLevel(levelNum);
+                this.buildCubeMesh();
+
+                for (const s of this.snakes) {
+                    const meshGroup = this.createSnakeMesh(s);
+                    this.arrowsGroup.add(meshGroup);
+                }
+
+                this.updateHUD();
+            }
+
+            updateHUD() {
+                document.getElementById("level-display").textContent = this.level;
+                document.getElementById("arrows-left-display").textContent = this.snakes.length;
+                document.getElementById("grid-size-display").textContent = `${this.gridSize}×${this.gridSize} × 6`;
+                document.getElementById("score-display").textContent = this.score.toLocaleString("fr-FR");
+
+                const livesLeft = Math.max(0, this.maxBlockedAllowed - this.blockedCount);
+                document.getElementById("lives-display").textContent =
+                    "❤️".repeat(livesLeft) + "🖤".repeat(this.blockedCount);
+
+                const hintBtn = document.getElementById("btn-hint");
+                const hintBadge = document.getElementById("hints-left-badge");
+                hintBadge.textContent = this.hintsLeft;
+                if (this.hintsLeft <= 0) {
+                    hintBtn.classList.add("opacity-50", "cursor-not-allowed");
+                } else {
+                    hintBtn.classList.remove("opacity-50", "cursor-not-allowed");
+                }
+            }
+
+            showToast(msg, isPositive = false) {
+                const toast = document.getElementById("toast-message");
+                toast.textContent = msg;
+                toast.classList.remove("bg-rose-500/90", "bg-emerald-500/90");
+                toast.classList.add(isPositive ? "bg-emerald-500/90" : "bg-rose-500/90");
+                toast.classList.remove("opacity-0");
+                clearTimeout(this.toastTimeout);
+                this.toastTimeout = setTimeout(() => {
+                    toast.classList.add("opacity-0");
+                }, 1800);
+            }
+
+            /**
+             * Déclenche l'évasion d'un serpent ou signale un blocage
+             */
+            triggerSnakeEscape(snake) {
+                if (this.isGameOver) return;
+
+                const occ = new Map();
+                for (const s of this.snakes) {
+                    for (const c of s.cells) {
+                        occ.set(`${c.face}:${c.col}:${c.row}`, s.id);
+                    }
+                }
+
+                if (!this.isSnakeFree(snake, occ)) {
+                    this.sound.playBlocked();
+                    snake.shakeTime = 0.35;
+                    this.blockedCount++;
+                    // Perdre une vie recharge les 3 indices pour la nouvelle vie, mais retire des points
+                    const penalty = 150;
+                    this.score = Math.max(0, this.score - penalty);
+                    if (this.blockedCount < this.maxBlockedAllowed) {
+                        this.hintsLeft = this.hintsPerLife;
+                    } else {
+                        this.hintsLeft = 0;
+                    }
+                    this.updateHUD();
+
+                    if (this.blockedCount >= this.maxBlockedAllowed) {
+                        this.isGameOver = true;
+                        this.sound.playGameOver();
+                        document.getElementById("gameover-overlay").classList.remove("hidden");
+                    } else {
+                        const restants = this.maxBlockedAllowed - this.blockedCount;
+                        this.showToast(`Voie bloquée ! -${penalty} pts • ${restants} vie${restants > 1 ? "s" : ""} (3 indices rechargés)`);
+                    }
+                    return;
+                }
+
+                // Calcul des points basés sur la vitesse d'enchaînement
+                const now = performance.now();
+                const elapsedSec = Math.max(0.2, (now - this.lastEscapeTimestamp) / 1000);
+                this.lastEscapeTimestamp = now;
+                const basePoints = 100;
+                const speedBonus = Math.round(Math.max(0, 150 - elapsedSec * 30));
+                const gained = basePoints + speedBonus;
+                this.score += gained;
+
+                // Serpent libre : retirer de la liste active et lancer le glissement complet hors du cube
+                this.sound.playSlide();
+                this.snakes = this.snakes.filter(s => s.id !== snake.id);
+                if (this.hintSnake && this.hintSnake.id === snake.id) {
+                    this.hintSnake = null;
+                }
+                this.updateHUD();
+                if (speedBonus >= 75) {
+                    this.showToast(`Rapide ! +${gained} pts`, true);
+                }
+
+                const headCell = snake.cells[snake.cells.length - 1];
+                const faceNormal = FACE_NORMALS[headCell.face];
+                const basis = FACE_BASES[headCell.face];
+                const exitDir = [
+                    basis.u.clone(),
+                    basis.v.clone(),
+                    basis.u.clone().negate(),
+                    basis.v.clone().negate()
+                ][snake.headDir];
+
+                const elevation = 0.011;
+                const headWorld = this.cellToWorldPos(headCell.face, headCell.col, headCell.row, elevation);
+                const cellSize = (this.cubeHalf * 2) / this.gridSize;
+                const distToEdge =
+                    this.cubeHalf -
+                    Math.abs(headWorld.dot(exitDir)) +
+                    cellSize * 0.15;
+
+                // Point exact où le serpent quitte l'arête du cube
+                const exitEdgePoint = headWorld.clone().addScaledVector(exitDir, Math.max(0, distToEdge));
+
+                let snakeBodyLen = 0;
+                for (let i = 0; i < snake.worldPoints.length - 1; i++) {
+                    snakeBodyLen += snake.worldPoints[i].distanceTo(snake.worldPoints[i + 1]);
+                }
+                const effectiveBodyLen = Math.max(cellSize * 0.6, snakeBodyLen);
+
+                // Prolonger la trajectoire à l'extérieur du cube sur toute la longueur du serpent + marge
+                // afin que sa queue franchisse entièrement l'arête avant l'explosion finale
+                const outsideRun = effectiveBodyLen + cellSize * 0.65;
+                const finalOutsidePoint = exitEdgePoint.clone().addScaledVector(exitDir, outsideRun);
+
+                const pathPoints = [...snake.worldPoints, exitEdgePoint, finalOutsidePoint];
+
+                let totalLen = 0;
+                for (let i = 0; i < pathPoints.length - 1; i++) {
+                    totalLen += pathPoints[i].distanceTo(pathPoints[i + 1]);
+                }
+
+                this.exitingSnakes.push({
+                    snake,
+                    pathPoints,
+                    totalLen,
+                    snakeBodyLen: effectiveBodyLen,
+                    headDist: effectiveBodyLen,
+                    speed: 5.5,
+                    exitEdgePoint,
+                    finalOutsidePoint,
+                    exitDir,
+                    faceNormal,
+                    isLastSnake: this.snakes.length === 0
+                });
+            }
+
+            /**
+             * Extrait un sous-segment continu le long d'une polyligne 3D
+             */
+            samplePolylineSlice(points, startDist, endDist) {
+                const result = [];
+                let acc = 0;
+
+                for (let i = 0; i < points.length - 1; i++) {
+                    const a = points[i];
+                    const b = points[i + 1];
+                    const segLen = a.distanceTo(b);
+                    if (segLen < 1e-6) continue;
+
+                    const segStart = acc;
+                    const segEnd = acc + segLen;
+
+                    if (segEnd >= startDist && segStart <= endDist) {
+                        const t0 = Math.max(0, (startDist - segStart) / segLen);
+                        const t1 = Math.min(1, (endDist - segStart) / segLen);
+                        const p0 = a.clone().lerp(b, t0);
+                        const p1 = a.clone().lerp(b, t1);
+                        if (result.length === 0) result.push(p0);
+                        result.push(p1);
+                    }
+                    acc = segEnd;
+                }
+                return result;
+            }
+
+            /**
+             * Met à jour le maillage d'un serpent pendant sa glissade de sortie
+             */
+            updateExitingSnakeMesh(anim, pts) {
+                const N = this.gridSize;
+                const cellSize = (this.cubeHalf * 2) / N;
+                const halfWidth = cellSize * 0.14;
+
+                const vertices = [];
+                const normals = [];
+                const indices = [];
+
+                for (let i = 0; i < pts.length - 1; i++) {
+                    const a = pts[i];
+                    const b = pts[i + 1];
+                    const seg = b.clone().sub(a);
+                    const len = seg.length();
+                    if (len < 1e-5) continue;
+
+                    const dir = seg.clone().divideScalar(len);
+                    const mid = a.clone().add(b).multiplyScalar(0.5);
+                    const n = this.getSurfaceNormal(mid);
+                    const side = new THREE.Vector3().crossVectors(n, dir).normalize();
+
+                    let endPt = b.clone();
+                    if (i === pts.length - 2) {
+                        const trim = Math.min(len * 0.45, cellSize * 0.28);
+                        endPt.addScaledVector(dir, -trim);
+                    }
+
+                    const baseIdx = vertices.length / 3;
+                    const p0 = a.clone().addScaledVector(side, halfWidth);
+                    const p1 = a.clone().addScaledVector(side, -halfWidth);
+                    const p2 = endPt.clone().addScaledVector(side, -halfWidth);
+                    const p3 = endPt.clone().addScaledVector(side, halfWidth);
+
+                    [p0, p1, p2, p3].forEach(v => {
+                        vertices.push(v.x, v.y, v.z);
+                        normals.push(n.x, n.y, n.z);
+                    });
+
+                    indices.push(baseIdx, baseIdx + 1, baseIdx + 2);
+                    indices.push(baseIdx, baseIdx + 2, baseIdx + 3);
+                }
+
+                // Joints arrondis sur la queue et les coudes intérieurs pendant la glissade (jamais sur les arêtes)
+                const isEdgePoint = (p) => {
+                    const threshold = this.cubeHalf - 1e-4;
+                    let axesOnFace = 0;
+                    if (Math.abs(p.x) >= threshold) axesOnFace++;
+                    if (Math.abs(p.y) >= threshold) axesOnFace++;
+                    if (Math.abs(p.z) >= threshold) axesOnFace++;
+                    return axesOnFace >= 2;
+                };
+
+                const appendRoundCap = (center, n) => {
+                    if (isEdgePoint(center)) return;
+                    const ref = Math.abs(n.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+                    const uAxis = new THREE.Vector3().crossVectors(n, ref).normalize();
+                    const vAxis = new THREE.Vector3().crossVectors(n, uAxis).normalize();
+                    const segments = 12;
+                    const centerIdx = vertices.length / 3;
+                    vertices.push(center.x, center.y, center.z);
+                    normals.push(n.x, n.y, n.z);
+
+                    for (let s = 0; s <= segments; s++) {
+                        const ang = (s / segments) * Math.PI * 2;
+                        const pt = center.clone()
+                            .addScaledVector(uAxis, Math.cos(ang) * halfWidth)
+                            .addScaledVector(vAxis, Math.sin(ang) * halfWidth);
+                        vertices.push(pt.x, pt.y, pt.z);
+                        normals.push(n.x, n.y, n.z);
+                        if (s > 0) {
+                            indices.push(centerIdx, centerIdx + s, centerIdx + s + 1);
+                        }
+                    }
+                };
+
+                appendRoundCap(pts[0], this.getSurfaceNormal(pts[0]));
+                for (let i = 1; i < pts.length - 1; i++) {
+                    appendRoundCap(pts[i], this.getSurfaceNormal(pts[i]));
+                }
+
+                // Tête à l'avant du tronçon glissant
+                const headTip = pts[pts.length - 1];
+                const prevPt = pts[pts.length - 2];
+                const headTangent = headTip.clone().sub(prevPt).normalize();
+                const headNormal = this.getSurfaceNormal(headTip);
+
+                if (anim.headDist < anim.totalLen - cellSize * 0.1) {
+                    this.appendSnakeHeadGeometry(vertices, normals, indices, headTip, headTangent, headNormal, cellSize);
+                    if (anim.snake.headDetails) {
+                        anim.snake.headDetails.visible = true;
+                        this.updateSnakeHeadDetailsTransform(anim.snake.headDetails, headTip, headTangent, headNormal);
+                    }
+                } else if (anim.snake.headDetails) {
+                    anim.snake.headDetails.visible = false;
+                }
+
+                const geom = anim.snake.bodyMesh.geometry;
+                geom.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+                geom.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+                geom.setIndex(indices);
+                geom.computeBoundingSphere();
+            }
+
+            /**
+             * Met à jour le maillage d'un serpent (et ses lueurs néon) pendant sa glissade de sortie
+             */
+            updateExitingSnakeMesh(anim, pts) {
+                const N = this.gridSize;
+                const cellSize = (this.cubeHalf * 2) / N;
+                const halfWidth = cellSize * 0.14;
+
+                const updateLayer = (mesh, w, hScale, zLift) => {
+                    if (!mesh) return;
+                    const newGeom = this.buildSnakeRibbonGeometry(pts, w, cellSize, hScale, zLift);
+                    mesh.geometry.dispose();
+                    mesh.geometry = newGeom;
+                };
+
+                updateLayer(anim.snake.outerGlowMesh, halfWidth * 1.95, 1.28, -0.002);
+                updateLayer(anim.snake.bodyMesh, halfWidth, 1.0, 0);
+                updateLayer(anim.snake.innerCoreMesh, halfWidth * 0.42, 0.62, 0.0018);
+
+                // Tête à l'avant du tronçon glissant
+                const headTip = pts[pts.length - 1];
+                const prevPt = pts[pts.length - 2];
+                const headTangent = headTip.clone().sub(prevPt).normalize();
+                const headNormal = this.getSurfaceNormal(headTip);
+
+                if (anim.headDist < anim.totalLen - cellSize * 0.1) {
+                    if (anim.snake.headDetails) {
+                        anim.snake.headDetails.visible = true;
+                        this.updateSnakeHeadDetailsTransform(anim.snake.headDetails, headTip, headTangent, headNormal);
+                    }
+                } else if (anim.snake.headDetails) {
+                    anim.snake.headDetails.visible = false;
+                }
+            }
+
+            /**
+             * Émet des étincelles colorées à l'extérieur du cube lorsqu'un serpent s'échappe
+             */
+            spawnEdgeSparkParticles(pos, exitDir, normal, color, count) {
+                for (let i = 0; i < count; i++) {
+                    const pGeom = new THREE.SphereGeometry(0.024, 6, 6);
+                    const pMat = new THREE.MeshBasicMaterial({
+                        color,
+                        transparent: true,
+                        opacity: 1
+                    });
+                    const mesh = new THREE.Mesh(pGeom, pMat);
+                    mesh.position.copy(pos).addScaledVector(normal, 0.02);
+
+                    const vel = exitDir
+                        .clone()
+                        .multiplyScalar(1.4 + Math.random() * 1.6)
+                        .addScaledVector(normal, 0.4 + Math.random() * 0.9);
+                    vel.x += (Math.random() - 0.5) * 0.9;
+                    vel.y += (Math.random() - 0.5) * 0.9;
+                    vel.z += (Math.random() - 0.5) * 0.9;
+
+                    this.particlesGroup.add(mesh);
+                    this.particles.push({
+                        mesh,
+                        vel,
+                        life: 1.0,
+                        decay: 2.4 + Math.random()
+                    });
+                }
+            }
+
+            /**
+             * Sélectionne un serpent libre et oriente le cube vers sa tête si nécessaire
+             */
+            highlightHint() {
+                if (this.snakes.length === 0 || this.isGameOver) return;
+                if (this.hintsLeft <= 0) {
+                    this.sound.playBlocked();
+                    this.showToast("Plus d'indices disponibles pour cette vie !");
+                    return;
+                }
+
+                const occ = new Map();
+                for (const s of this.snakes) {
+                    for (const c of s.cells) {
+                        occ.set(`${c.face}:${c.col}:${c.row}`, s.id);
+                    }
+                }
+
+                const freeSnakes = this.snakes.filter(s => this.isSnakeFree(s, occ));
+                if (freeSnakes.length === 0) return;
+
+                this.hintsLeft--;
+                this.updateHUD();
+
+                this.sound.playHint();
+                const chosen = freeSnakes[Math.floor(Math.random() * freeSnakes.length)];
+                this.hintSnake = chosen;
+                this.hintTimer = 2.6;
+
+                // Vérifier si la tête est face à la caméra, sinon faire pivoter le cube vers elle
+                const headCell = chosen.cells[chosen.cells.length - 1];
+                const localNormal = FACE_NORMALS[headCell.face].clone();
+                const worldNormal = localNormal.clone().applyQuaternion(this.cubeGroup.quaternion);
+                const camDir = new THREE.Vector3(0, 0, 1);
+
+                if (worldNormal.dot(camDir) < 0.55) {
+                    const targetDir = new THREE.Vector3(0, 0.18, 1).normalize();
+                    const rotDelta = new THREE.Quaternion().setFromUnitVectors(worldNormal, targetDir);
+                    this.targetCubeQuat = rotDelta.multiply(this.cubeGroup.quaternion.clone()).normalize();
+                    this.angularVelocity = { x: 0, y: 0 };
+                }
+            }
+
+            /**
+             * Configure toutes les interactions souris, tactiles et boutons
+             */
+            bindEvents() {
+                const dom = this.renderer.domElement;
+                this.isDragging = false;
+                this.dragMoved = false;
+                this.dragDistance = 0;
+                this.prevPointer = { x: 0, y: 0 };
+
+                const getTouchDist = (t1, t2) => Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
+
+                // Souris
+                dom.addEventListener("mousedown", (e) => {
+                    this.isDragging = true;
+                    this.dragMoved = false;
+                    this.dragDistance = 0;
+                    this.targetCubeQuat = null;
+                    this.prevPointer = { x: e.clientX, y: e.clientY };
+                });
+
+                window.addEventListener("mousemove", (e) => {
+                    if (!this.isDragging) return;
+                    const dx = e.clientX - this.prevPointer.x;
+                    const dy = e.clientY - this.prevPointer.y;
+                    this.dragDistance += Math.hypot(dx, dy);
+                    if (this.dragDistance > 8) this.dragMoved = true;
+
+                    this.angularVelocity.y = dx * 0.0075;
+                    this.angularVelocity.x = dy * 0.0075;
+                    this.rotateCubeByDelta(dx, dy);
+                    this.prevPointer = { x: e.clientX, y: e.clientY };
+                });
+
+                window.addEventListener("mouseup", (e) => {
+                    if (this.isDragging && !this.dragMoved) {
+                        this.handleTap(e.clientX, e.clientY);
+                    }
+                    this.isDragging = false;
+                });
+
+                // Zoom molette souris
+                dom.addEventListener("wheel", (e) => {
+                    e.preventDefault();
+                    this.targetCameraZ = Math.max(
+                        this.minCameraZ,
+                        Math.min(this.maxCameraZ, this.targetCameraZ + e.deltaY * 0.004)
+                    );
+                }, { passive: false });
+
+                // Tactile (1 doigt = rotation/clic, 2 doigts = zoom pincement)
+                dom.addEventListener("touchstart", (e) => {
+                    if (e.touches.length === 2) {
+                        this.isPinching = true;
+                        this.isDragging = false;
+                        this.prevPinchDist = getTouchDist(e.touches[0], e.touches[1]);
+                    } else if (e.touches.length === 1) {
+                        this.isPinching = false;
+                        this.isDragging = true;
+                        this.dragMoved = false;
+                        this.dragDistance = 0;
+                        this.targetCubeQuat = null;
+                        this.prevPointer = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                    }
+                }, { passive: true });
+
+                dom.addEventListener("touchmove", (e) => {
+                    if (e.touches.length === 2 && this.isPinching) {
+                        const dist = getTouchDist(e.touches[0], e.touches[1]);
+                        const deltaDist = this.prevPinchDist - dist;
+                        this.targetCameraZ = Math.max(
+                            this.minCameraZ,
+                            Math.min(this.maxCameraZ, this.targetCameraZ + deltaDist * 0.016)
+                        );
+                        this.prevPinchDist = dist;
+                    } else if (e.touches.length === 1 && this.isDragging && !this.isPinching) {
+                        const t = e.touches[0];
+                        const dx = t.clientX - this.prevPointer.x;
+                        const dy = t.clientY - this.prevPointer.y;
+                        this.dragDistance += Math.hypot(dx, dy);
+                        if (this.dragDistance > 10) this.dragMoved = true;
+
+                        this.angularVelocity.y = dx * 0.0085;
+                        this.angularVelocity.x = dy * 0.0085;
+                        this.rotateCubeByDelta(dx, dy);
+                        this.prevPointer = { x: t.clientX, y: t.clientY };
+                    }
+                }, { passive: true });
+
+                dom.addEventListener("touchend", (e) => {
+                    if (e.touches.length === 0) {
+                        if (this.isDragging && !this.dragMoved && !this.isPinching && e.changedTouches.length > 0) {
+                            const t = e.changedTouches[0];
+                            this.handleTap(t.clientX, t.clientY);
+                        }
+                        this.isDragging = false;
+                        this.isPinching = false;
+                    } else if (e.touches.length === 1) {
+                        this.isPinching = false;
+                        this.isDragging = false;
+                        this.dragMoved = true;
+                    }
+                });
+
+                // Redimensionnement fenêtre
+                window.addEventListener("resize", () => {
+                    this.camera.aspect = window.innerWidth / window.innerHeight;
+                    this.camera.updateProjectionMatrix();
+                    this.renderer.setSize(window.innerWidth, window.innerHeight);
+                    this.resizeConfetti();
+                });
+
+                // Boutons d'interface
+                document.getElementById("btn-start-game").addEventListener("click", async () => {
+                    await this.sound.init();
+                    this.lastEscapeTimestamp = performance.now();
+                    document.getElementById("start-overlay").classList.add("hidden");
+                });
+
+                document.getElementById("btn-next-level").addEventListener("click", () => {
+                    document.getElementById("victory-overlay").classList.add("hidden");
+                    this.loadLevel(this.level + 1);
+                });
+
+                document.getElementById("btn-retry-gameover").addEventListener("click", () => {
+                    document.getElementById("gameover-overlay").classList.add("hidden");
+                    this.score = 0;
+                    this.loadLevel(this.level);
+                });
+
+                document.getElementById("btn-restart").addEventListener("click", () => {
+                    document.getElementById("victory-overlay").classList.add("hidden");
+                    document.getElementById("gameover-overlay").classList.add("hidden");
+                    this.score = 0;
+                    this.loadLevel(this.level);
+                });
+
+                document.getElementById("btn-restart").addEventListener("click", () => {
+                    document.getElementById("victory-overlay").classList.add("hidden");
+                    document.getElementById("gameover-overlay").classList.add("hidden");
+                    this.loadLevel(this.level);
+                });
+
+                document.getElementById("btn-hint").addEventListener("click", () => {
+                    this.highlightHint();
+                });
+
+                document.getElementById("btn-music").addEventListener("click", async () => {
+                    await this.sound.init();
+                    const active = this.sound.toggleMusic();
+                    document.getElementById("icon-music").textContent = active ? "🎵" : "🔇";
+                });
+
+                document.getElementById("btn-sfx").addEventListener("click", async () => {
+                    await this.sound.init();
+                    const active = this.sound.toggleSfx();
+                    document.getElementById("icon-sfx").textContent = active ? "🔊" : "🔈";
+                });
+            }
+
+            rotateCubeByDelta(dx, dy) {
+                const qY = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), dx * 0.0075);
+                const qX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), dy * 0.0075);
+                this.cubeGroup.quaternion.premultiply(qY);
+                this.cubeGroup.quaternion.premultiply(qX);
+            }
+
+            handleTap(clientX, clientY) {
+                if (this.isGameOver) return;
+                this.pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+                this.pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+
+                this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+
+                // Tester d'abord le cube central pour bloquer tout clic traversant vers la face arrière
+                const cubeHits = this.raycaster.intersectObject(this.coreCubeMesh, false);
+                const maxVisibleDist = cubeHits.length > 0 ? cubeHits[0].distance + 0.02 : Infinity;
+
+                const targets = [];
+                for (const s of this.snakes) {
+                    targets.push(s.hitMesh, s.bodyMesh);
+                }
+
+                const intersects = this.raycaster.intersectObjects(targets, false);
+                for (const hit of intersects) {
+                    // Ignorer tout serpent situé derrière le cube
+                    if (hit.distance > maxVisibleDist) continue;
+
+                    const hitSnake = hit.object.userData.snake;
+                    if (hitSnake) {
+                        // Vérifier que la face touchée est bien orientée vers la caméra
+                        if (hit.face) {
+                            const worldNormal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+                            const toCamera = this.camera.position.clone().sub(hit.point).normalize();
+                            if (worldNormal.dot(toCamera) <= 0.05) continue;
+                        }
+                        this.triggerSnakeEscape(hitSnake);
+                        break;
+                    }
+                }
+            }
+
+            /**
+             * Boucle de mise à jour principale
+             */
+            update(dt) {
+                // Interpolation fluide du zoom caméra
+                this.camera.position.z += (this.targetCameraZ - this.camera.position.z) * Math.min(1, dt * 12);
+
+                // Rotation automatique vers la face de l'indice si actif
+                if (this.targetCubeQuat) {
+                    this.cubeGroup.quaternion.slerp(this.targetCubeQuat, Math.min(1, dt * 7));
+                    if (this.cubeGroup.quaternion.angleTo(this.targetCubeQuat) < 0.015) {
+                        this.cubeGroup.quaternion.copy(this.targetCubeQuat);
+                        this.targetCubeQuat = null;
+                    }
+                } else if (!this.isDragging) {
+                    // Inertie douce après relâchement
+                    if (Math.abs(this.angularVelocity.x) > 0.0001 || Math.abs(this.angularVelocity.y) > 0.0001) {
+                        const qY = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.angularVelocity.y);
+                        const qX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), this.angularVelocity.x);
+                        this.cubeGroup.quaternion.premultiply(qY);
+                        this.cubeGroup.quaternion.premultiply(qX);
+                        const damp = Math.pow(0.92, dt * 60);
+                        this.angularVelocity.x *= damp;
+                        this.angularVelocity.y *= damp;
+                    }
+                }
+
+                // Animation des langues aléatoires et secousses des serpents bloqués
+                for (const s of this.snakes) {
+                    if (s.shakeTime && s.shakeTime > 0) {
+                        s.shakeTime -= dt;
+                        const shake = Math.sin(s.shakeTime * 55) * 0.025 * (s.shakeTime / 0.35);
+                        s.meshGroup.position.set(shake, shake * 0.6, 0);
+                        if (s.shakeTime <= 0) {
+                            s.meshGroup.position.set(0, 0, 0);
+                        }
+                    }
+
+                    if (s.headDetails && s.headDetails.userData.tongueMesh) {
+                        const tMesh = s.headDetails.userData.tongueMesh;
+                        const tState = s.headDetails.userData.tongueState;
+                        tState.timer -= dt;
+                        if (tState.timer <= 0) {
+                            tState.active = !tState.active;
+                            if (tState.active) {
+                                tState.duration = 0.28 + Math.random() * 0.35;
+                                tState.timer = tState.duration;
+                            } else {
+                                tState.timer = 1.1 + Math.random() * 3.4;
+                            }
+                        }
+
+                        if (tState.active) {
+                            const progress = 1 - (tState.timer / tState.duration);
+                            const extend = Math.sin(progress * Math.PI);
+                            tMesh.visible = true;
+                            tMesh.scale.set(1, 0.25 + extend * 0.85, 1);
+                            tMesh.rotation.z = Math.sin(performance.now() * 0.045 + tState.flickPhase) * 0.14;
+                        } else {
+                            tMesh.visible = false;
+                        }
+                    }
+
+                    // Clignotement de l'indice
+                    if (this.hintSnake && this.hintSnake.id === s.id && this.hintTimer > 0) {
+                        const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.016);
+                        s.material.emissive.setHex(0xffffff);
+                        s.material.emissiveIntensity = 0.5 + pulse * 0.6;
+                        if (s.outerGlowMesh) s.outerGlowMesh.material.opacity = 0.35 + pulse * 0.35;
+                    } else {
+                        s.material.emissive.setHex(s.color);
+                        s.material.emissiveIntensity = 0.38;
+                        if (s.outerGlowMesh) s.outerGlowMesh.material.opacity = 0.26;
+                    }
+                }
+
+                if (this.hintTimer > 0) {
+                    this.hintTimer -= dt;
+                    if (this.hintTimer <= 0) this.hintSnake = null;
+                }
+
+                // Mise à jour des serpents en cours de glissement complet hors du cube
+                for (let i = this.exitingSnakes.length - 1; i >= 0; i--) {
+                    const anim = this.exitingSnakes[i];
+                    anim.headDist += anim.speed * dt;
+                    const tailDist = anim.headDist - anim.snakeBodyLen;
+
+                    // Une fois que le serpent entier (y compris sa queue) est sorti du cube, il explose en particules à l'extérieur
+                    if (tailDist >= anim.totalLen - anim.snakeBodyLen) {
+                        const burstCount = Math.min(28, 12 + anim.snake.cells.length);
+                        for (let k = 0; k < burstCount; k++) {
+                            const frac = k / Math.max(1, burstCount - 1);
+                            const spawnPt = anim.exitEdgePoint
+                                .clone()
+                                .lerp(anim.finalOutsidePoint, frac);
+                            this.spawnEdgeSparkParticles(
+                                spawnPt,
+                                anim.exitDir,
+                                anim.faceNormal,
+                                anim.snake.color,
+                                1
+                            );
+                        }
+
+                        const wasLastSnake = anim.isLastSnake && this.snakes.length === 0 && this.exitingSnakes.length === 1;
+                        this.arrowsGroup.remove(anim.snake.meshGroup);
+                        if (anim.snake.outerGlowMesh) anim.snake.outerGlowMesh.geometry.dispose();
+                        anim.snake.bodyMesh.geometry.dispose();
+                        if (anim.snake.innerCoreMesh) anim.snake.innerCoreMesh.geometry.dispose();
+                        anim.snake.hitMesh.geometry.dispose();
+                        this.exitingSnakes.splice(i, 1);
+
+                        // Afficher l'écran de victoire uniquement après l'explosion extérieure du dernier serpent
+                        if (wasLastSnake) {
+                            setTimeout(() => {
+                                this.sound.playVictory();
+                                this.spawnConfettiBurst();
+                                document.getElementById("victory-subtitle").textContent =
+                                    `Niveau ${this.level} terminé ! Score total : ${this.score.toLocaleString("fr-FR")} pts.`;
+                                document.getElementById("victory-overlay").classList.remove("hidden");
+                            }, 380);
+                        }
+                        continue;
+                    }
+
+                    const clampedStart = Math.max(0, tailDist);
+                    const clampedEnd = Math.min(anim.totalLen, anim.headDist);
+                    const slicePts = this.samplePolylineSlice(anim.pathPoints, clampedStart, clampedEnd);
+                    if (slicePts.length >= 2) {
+                        this.updateExitingSnakeMesh(anim, slicePts);
+                    }
+                }
+
+                // Mise à jour des particules lumineuses
+                for (let i = this.particles.length - 1; i >= 0; i--) {
+                    const p = this.particles[i];
+                    p.life -= p.decay * dt;
+                    if (p.life <= 0) {
+                        this.particlesGroup.remove(p.mesh);
+                        p.mesh.geometry.dispose();
+                        p.mesh.material.dispose();
+                        this.particles.splice(i, 1);
+                        continue;
+                    }
+                    p.mesh.position.addScaledVector(p.vel, dt);
+                    p.vel.multiplyScalar(0.95);
+                    p.mesh.material.opacity = Math.max(0, p.life);
+                    p.mesh.scale.setScalar(Math.max(0.1, p.life));
+                }
+
+                this.updateConfetti();
+            }
+
+            render() {
+                this.renderer.render(this.scene, this.camera);
+            }
+        }
+
+        // Initialisation au chargement complet de la fenêtre
+        window.onload = function () {
+            const game = new ArrowCubeGame();
+            let lastTime = performance.now();
+
+            function animate(now) {
+                requestAnimationFrame(animate);
+                const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+                lastTime = now;
+                game.update(dt);
+                game.render();
+            }
+
+            requestAnimationFrame(animate);
+        };
+    </script>
+</body>
+</html>
