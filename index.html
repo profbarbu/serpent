@@ -2,158 +2,266 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <!-- Respect HIG Accessibility : ne jamais verrouiller le zoom utilisateur (pas de maximum-scale=1.0 ni user-scalable=no) -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Chasse aux serpents</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
+        :root {
+            /* Design Tokens sémantiques inspirés d'Apple HIG & Liquid Glass */
+            --surface-bg: #080a0f;
+            --glass-bg: rgba(24, 27, 36, 0.62);
+            --glass-bg-elevated: rgba(30, 34, 46, 0.78);
+            --glass-border: rgba(255, 255, 255, 0.14);
+            --glass-highlight: rgba(255, 255, 255, 0.22);
+            --accent-amber: #ff9f0a;
+            --accent-emerald: #30d158;
+            --accent-sky: #0a84ff;
+            --accent-rose: #ff453a;
+            --text-primary: #f5f5f7;
+            --text-secondary: rgba(235, 235, 245, 0.68);
+        }
+
         body {
-            font-family: 'Inter', sans-serif;
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', sans-serif;
             margin: 0;
             overflow: hidden;
             touch-action: none;
             user-select: none;
             -webkit-user-select: none;
+            background-color: var(--surface-bg);
+            color: var(--text-primary);
+            -webkit-font-smoothing: antialiased;
         }
+
         #canvas-container {
             width: 100vw;
             height: 100vh;
             position: fixed;
             inset: 0;
             z-index: 1;
+            /* Dégradé radial subtil de studio pour ancrer le cube 3D dans l'espace */
+            background: radial-gradient(circle at 50% 44%, #151b2b 0%, #080a0f 75%);
         }
-        .hud-panel {
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
+
+        /* Matériau Liquid Glass : flou saturé, bordure spéculaire supérieure et ombre douce */
+        .liquid-glass {
+            background: var(--glass-bg);
+            backdrop-filter: blur(24px) saturate(180%);
+            -webkit-backdrop-filter: blur(24px) saturate(180%);
+            border: 1px solid var(--glass-border);
+            box-shadow:
+                inset 0 1px 0 0 var(--glass-highlight),
+                0 12px 32px -8px rgba(0, 0, 0, 0.55);
         }
-        @keyframes pulseGlow {
-            0%, 100% { transform: scale(1); }
-            50% { transform: scale(1.04); }
+
+        .liquid-glass-modal {
+            background: var(--glass-bg-elevated);
+            backdrop-filter: blur(32px) saturate(190%);
+            -webkit-backdrop-filter: blur(32px) saturate(190%);
+            border: 1px solid var(--glass-border);
+            box-shadow:
+                inset 0 1px 0 0 var(--glass-highlight),
+                0 24px 60px -12px rgba(0, 0, 0, 0.75);
         }
-        .btn-glow:hover {
-            animation: pulseGlow 1.5s infinite ease-in-out;
+
+        /* Cibles tactiles HIG : minimum 44x44px, retour tactile immédiat à l'appui */
+        .hig-btn {
+            min-width: 44px;
+            min-height: 44px;
+            transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, opacity 0.2s ease;
+        }
+        .hig-btn:active:not(:disabled) {
+            transform: scale(0.95);
+        }
+        .hig-btn:focus-visible {
+            outline: 2px solid var(--accent-sky);
+            outline-offset: 2px;
+        }
+
+        /* Chiffres tabulaires pour éviter tout décalage visuel lors de l'incrémentation du score */
+        .tabular-nums {
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* Transition d'apparition fluide des feuilles modales (Modality HIG) */
+        .modal-sheet {
+            transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .modal-hidden {
+            opacity: 0;
+            pointer-events: none;
+            transform: scale(0.96) translateY(8px);
+        }
+
+        /* Respect strict de l'accessibilité : réduction des animations si demandée par le système */
+        @media (prefers-reduced-motion: reduce) {
+            .hig-btn,
+            .modal-sheet,
+            #toast-message {
+                transition: none !important;
+                animation: none !important;
+            }
         }
     </style>
 </head>
-<body class="bg-slate-950 text-slate-100">
+<body>
 
     <!-- Conteneur WebGL Three.js -->
-    <div id="canvas-container"></div>
+    <div id="canvas-container" role="application" aria-label="Plateau de jeu en trois dimensions. Faites glisser pour faire pivoter le cube et touchez un serpent libre pour le libérer."></div>
 
-    <!-- Canvas 2D pour les confettis de victoire (au-dessus de l'écran de victoire z-20) -->
-    <canvas id="confetti-canvas" class="fixed inset-0 pointer-events-none z-[25]"></canvas>
+    <!-- Canvas 2D pour les confettis de victoire -->
+    <canvas id="confetti-canvas" class="fixed inset-0 pointer-events-none z-[25]" aria-hidden="true"></canvas>
 
-    <!-- Interface supérieure (HUD) -->
-    <header class="fixed top-0 left-0 right-0 z-10 p-3 sm:p-5 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-        <!-- Informations de niveau -->
-        <div class="hud-panel bg-slate-900/75 border border-slate-700/60 rounded-2xl px-4 py-2.5 shadow-xl flex items-center gap-4 pointer-events-auto">
-            <div>
-                <div class="text-[11px] uppercase tracking-wider text-amber-400 font-bold">Niveau</div>
-                <div id="level-display" class="text-xl sm:text-2xl font-extrabold leading-none">1</div>
+    <!-- Interface supérieure (HUD) : Hiérarchie claire, marges Safe Area iOS/iPadOS -->
+    <header class="fixed top-0 left-0 right-0 z-10 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 sm:pt-5 flex flex-wrap items-center justify-between gap-2.5 pointer-events-none">
+        
+        <!-- Capsule d'état de partie (Une couleur = une signification sémantique) -->
+        <div class="liquid-glass rounded-full px-4 sm:px-5 py-2 flex items-center gap-3.5 sm:gap-5 pointer-events-auto" role="status" aria-live="polite">
+            <div class="flex flex-col">
+                <span class="text-[11px] font-semibold tracking-wide uppercase text-[var(--text-secondary)]">Niveau</span>
+                <span id="level-display" class="text-lg sm:text-xl font-bold leading-tight tabular-nums text-white">1</span>
             </div>
-            <div class="h-7 w-px bg-slate-700"></div>
-            <div>
-                <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Serpents restants</div>
-                <div class="text-xl sm:text-2xl font-extrabold text-emerald-400 leading-none flex items-center gap-1.5">
-                    <span>🐍</span>
+
+            <div class="h-6 w-px bg-white/15" aria-hidden="true"></div>
+
+            <div class="flex flex-col">
+                <span class="text-[11px] font-semibold tracking-wide uppercase text-[var(--text-secondary)]">Restants</span>
+                <div class="text-lg sm:text-xl font-bold leading-tight tabular-nums text-[#30d158] flex items-center gap-1">
+                    <span aria-hidden="true">🐍</span>
                     <span id="arrows-left-display">0</span>
                 </div>
             </div>
-            <div class="h-7 w-px bg-slate-700"></div>
-            <div>
-                <div class="text-[11px] uppercase tracking-wider text-rose-400 font-semibold">Vies</div>
-                <div id="lives-display" class="text-xl sm:text-2xl font-extrabold text-rose-400 leading-none">❤️❤️❤️❤️</div>
+
+            <div class="h-6 w-px bg-white/15" aria-hidden="true"></div>
+
+            <div class="flex flex-col">
+                <span class="text-[11px] font-semibold tracking-wide uppercase text-[var(--text-secondary)]">Vies</span>
+                <div id="lives-display" class="text-base sm:text-lg leading-tight tracking-tight" aria-label="4 vies restantes">❤️❤️❤️❤️</div>
             </div>
-            <div class="h-7 w-px bg-slate-700"></div>
-            <div>
-                <div class="text-[11px] uppercase tracking-wider text-sky-400 font-semibold">Score</div>
-                <div id="score-display" class="text-xl sm:text-2xl font-extrabold text-sky-300 leading-none">0</div>
+
+            <div class="h-6 w-px bg-white/15" aria-hidden="true"></div>
+
+            <div class="flex flex-col">
+                <span class="text-[11px] font-semibold tracking-wide uppercase text-[var(--text-secondary)]">Score</span>
+                <span id="score-display" class="text-lg sm:text-xl font-bold leading-tight tabular-nums text-[#64d2ff]">0</span>
             </div>
-            <div class="h-7 w-px bg-slate-700 hidden sm:block"></div>
-            <div class="hidden sm:block">
-                <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Grille Cube</div>
-                <div id="grid-size-display" class="text-base font-bold text-slate-200 leading-none">14×14 × 6</div>
+
+            <div class="h-6 w-px bg-white/15 hidden md:block" aria-hidden="true"></div>
+
+            <div class="hidden md:flex flex-col">
+                <span class="text-[11px] font-semibold tracking-wide uppercase text-[var(--text-secondary)]">Grille</span>
+                <span id="grid-size-display" class="text-sm font-semibold leading-tight tabular-nums text-white/90">14×14 × 6</span>
             </div>
         </div>
 
-        <!-- Contrôles Audio et Actions -->
-        <div class="hud-panel bg-slate-900/75 border border-slate-700/60 rounded-2xl p-2 shadow-xl flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
-            <button id="btn-music" title="Activer/Couper la musique" class="p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
-                <span id="icon-music">🎵</span>
-                <span class="hidden md:inline">Musique</span>
-            </button>
-            <button id="btn-sfx" title="Activer/Couper les bruitages" class="p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30 transition flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
-                <span id="icon-sfx">🔊</span>
-                <span class="hidden md:inline">Sons</span>
-            </button>
-            <button id="btn-hint" title="Trouver un serpent libre (3 indices par vie)" class="p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 transition flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
-                <span>💡</span>
+        <!-- Barre d'outils (Toolbar) : Cibles tactiles ≥ 44px, icônes vectorielles cohérentes (SF Symbols style) -->
+        <nav aria-label="Contrôles du jeu" class="liquid-glass rounded-full p-1.5 flex items-center gap-1.5 pointer-events-auto">
+            <!-- Bouton Indice (Action d'assistance principale) -->
+            <button id="btn-hint" type="button" aria-label="Utiliser un indice pour repérer un serpent libre" class="hig-btn px-3.5 py-2 rounded-full bg-[#30d158]/20 hover:bg-[#30d158]/30 text-[#30d158] border border-[#30d158]/35 flex items-center gap-2 text-xs sm:text-sm font-semibold cursor-pointer">
+                <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/>
+                    <path d="M9 18h6"/><path d="M10 22h4"/>
+                </svg>
                 <span class="hidden sm:inline">Indice</span>
-                <span id="hints-left-badge" class="px-1.5 py-0.5 rounded-md bg-emerald-500/30 text-emerald-200 text-xs font-extrabold">3</span>
+                <span id="hints-left-badge" class="px-1.5 py-0.5 rounded-full bg-[#30d158]/25 text-white text-[11px] font-bold tabular-nums">3</span>
             </button>
-            <button id="btn-restart" title="Recommencer ce niveau" class="p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-slate-800 text-slate-200 border border-slate-600/60 hover:bg-slate-700 transition flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
-                <span>🔄</span>
+
+            <!-- Bouton Musique -->
+            <button id="btn-music" type="button" aria-pressed="true" aria-label="Activer ou couper la musique" class="hig-btn px-3 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white/90 flex items-center gap-1.5 text-xs sm:text-sm font-medium cursor-pointer">
+                <svg id="icon-music-on" class="w-4 h-4 text-[#ff9f0a]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+                </svg>
+                <svg id="icon-music-off" class="w-4 h-4 text-white/40 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/><line x1="2" y1="2" x2="22" y2="22"/>
+                </svg>
+                <span class="hidden lg:inline">Musique</span>
+            </button>
+
+            <!-- Bouton Bruitages -->
+            <button id="btn-sfx" type="button" aria-pressed="true" aria-label="Activer ou couper les effets sonores" class="hig-btn px-3 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white/90 flex items-center gap-1.5 text-xs sm:text-sm font-medium cursor-pointer">
+                <svg id="icon-sfx-on" class="w-4 h-4 text-[#64d2ff]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+                </svg>
+                <svg id="icon-sfx-off" class="w-4 h-4 text-white/40 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>
+                </svg>
+                <span class="hidden lg:inline">Sons</span>
+            </button>
+
+            <!-- Bouton Recommencer -->
+            <button id="btn-restart" type="button" aria-label="Recommencer le niveau actuel" class="hig-btn px-3 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white/90 flex items-center gap-1.5 text-xs sm:text-sm font-medium cursor-pointer">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>
+                </svg>
                 <span class="hidden sm:inline">Recommencer</span>
             </button>
-        </div>
+        </nav>
     </header>
 
-    <!-- Message d'instruction flottant en bas -->
-    <footer class="fixed bottom-4 left-0 right-0 z-10 px-4 flex flex-col items-center pointer-events-none gap-2">
-        <div id="toast-message" class="opacity-0 transition-opacity duration-300 bg-rose-500/90 text-white text-xs sm:text-sm font-semibold px-4 py-2 rounded-full shadow-lg">
-            Voie bloquée sur cette face !
+    <!-- Retour d'interaction flottant et guide discret en bas de l'écran -->
+    <footer class="fixed bottom-0 left-0 right-0 z-10 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col items-center pointer-events-none gap-2.5">
+        <div id="toast-message" role="alert" aria-live="assertive" class="opacity-0 translate-y-2 transition-all duration-300 bg-[#ff453a]/90 backdrop-blur-md text-white text-xs sm:text-sm font-semibold px-4 py-2 rounded-full shadow-lg border border-white/20">
+            Voie bloquée sur cette face
         </div>
-        <div class="hud-panel bg-slate-900/70 border border-slate-700/50 rounded-full px-4 py-2 text-xs sm:text-sm text-slate-300 shadow-lg text-center">
-            Faites glisser pour tourner le cube • Touchez un serpent libre sur sa face pour le faire sortir
+        <div id="gesture-guide" class="liquid-glass rounded-full px-4 py-2 text-xs sm:text-[13px] text-[var(--text-secondary)] font-medium text-center transition-opacity duration-500">
+            Glissez pour pivoter • Pincez pour zoomer • Touchez un serpent libre
         </div>
     </footer>
 
-    <!-- Écran d'accueil (Start Overlay) -->
-    <div id="start-overlay" class="fixed inset-0 z-30 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
-        <div class="max-w-md w-full bg-slate-900 border border-slate-700/80 rounded-3xl p-6 sm:p-8 shadow-2xl text-center">
-            <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-3xl shadow-lg shadow-amber-500/20">
+    <!-- Écran d'accueil (Onboarding concis et accueillant) -->
+    <div id="start-overlay" role="dialog" aria-modal="true" aria-labelledby="start-title" class="modal-sheet fixed inset-0 z-30 bg-black/65 backdrop-blur-xl flex items-center justify-center p-4">
+        <div class="liquid-glass-modal max-w-sm w-full rounded-[32px] p-7 sm:p-8 text-center">
+            <div class="w-16 h-16 mx-auto mb-5 rounded-[20px] bg-gradient-to-b from-[#ffb340] to-[#ff9500] flex items-center justify-center text-3xl shadow-lg shadow-[#ff9f0a]/25">
                 🐍
             </div>
-            <h1 class="text-2xl sm:text-3xl font-extrabold text-white mb-2">Chasse aux serpents</h1>
-            <p class="text-slate-300 text-sm sm:text-base mb-6 leading-relaxed">
-                Faites pivoter le cube pour repérer les serpents dont la voie est libre devant leur tête, puis touchez-les pour les libérer !
+            <h1 id="start-title" class="text-2xl sm:text-[28px] font-bold tracking-tight text-white mb-2.5">
+                Chasse aux Serpents
+            </h1>
+            <p class="text-[var(--text-secondary)] text-sm sm:text-[15px] mb-7 leading-relaxed">
+                Faites pivoter le cube 3D pour repérer les serpents dont la voie est dégagée, puis touchez-les pour les libérer.
             </p>
-            <button id="btn-start-game" class="btn-glow w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-extrabold text-base sm:text-lg shadow-lg shadow-amber-500/25 transition cursor-pointer">
-                Jouer maintenant
+            <button id="btn-start-game" type="button" class="hig-btn w-full py-3.5 px-6 rounded-2xl bg-[#ff9f0a] hover:bg-[#ffb340] text-black font-bold text-base shadow-lg shadow-[#ff9f0a]/25 cursor-pointer">
+                Commencer la Partie
             </button>
         </div>
     </div>
 
-    <!-- Écran de victoire (Victory Overlay) -->
-    <div id="victory-overlay" class="hidden fixed inset-0 z-20 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
-        <div class="max-w-md w-full bg-slate-900 border border-emerald-500/40 rounded-3xl p-6 sm:p-8 shadow-2xl text-center">
-            <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center text-3xl shadow-lg shadow-emerald-500/25">
+    <!-- Écran de victoire -->
+    <div id="victory-overlay" role="dialog" aria-modal="true" aria-labelledby="victory-title" class="modal-sheet modal-hidden fixed inset-0 z-20 bg-black/60 backdrop-blur-xl flex items-center justify-center p-4">
+        <div class="liquid-glass-modal max-w-sm w-full rounded-[32px] p-7 sm:p-8 text-center">
+            <div class="w-16 h-16 mx-auto mb-5 rounded-[20px] bg-gradient-to-b from-[#34c759] to-[#28cd41] flex items-center justify-center text-3xl shadow-lg shadow-[#30d158]/25">
                 🎉
             </div>
-            <h2 class="text-2xl sm:text-3xl font-extrabold text-white mb-2">Cube Libéré !</h2>
-            <p id="victory-subtitle" class="text-slate-300 text-sm sm:text-base mb-6">
-                Niveau terminé ! Tous les serpents se sont échappés.
+            <h2 id="victory-title" class="text-2xl sm:text-[28px] font-bold tracking-tight text-white mb-2">
+                Cube Libéré
+            </h2>
+            <p id="victory-subtitle" class="text-[var(--text-secondary)] text-sm sm:text-[15px] mb-7 leading-relaxed">
+                Tous les serpents se sont échappés avec succès.
             </p>
-            <button id="btn-next-level" class="btn-glow w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-base sm:text-lg shadow-lg shadow-emerald-500/25 transition cursor-pointer">
-                Niveau suivant ➔
+            <button id="btn-next-level" type="button" class="hig-btn w-full py-3.5 px-6 rounded-2xl bg-[#30d158] hover:bg-[#34c759] text-black font-bold text-base shadow-lg shadow-[#30d158]/25 cursor-pointer">
+                Continuer au Niveau Suivant
             </button>
         </div>
     </div>
 
-    <!-- Écran de défaite (Game Over Overlay) -->
-    <div id="gameover-overlay" class="hidden fixed inset-0 z-20 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
-        <div class="max-w-md w-full bg-slate-900 border border-rose-500/40 rounded-3xl p-6 sm:p-8 shadow-2xl text-center">
-            <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-rose-500 to-red-600 flex items-center justify-center text-3xl shadow-lg shadow-rose-500/25">
+    <!-- Écran de défaite -->
+    <div id="gameover-overlay" role="dialog" aria-modal="true" aria-labelledby="gameover-title" class="modal-sheet modal-hidden fixed inset-0 z-20 bg-black/65 backdrop-blur-xl flex items-center justify-center p-4">
+        <div class="liquid-glass-modal max-w-sm w-full rounded-[32px] p-7 sm:p-8 text-center">
+            <div class="w-16 h-16 mx-auto mb-5 rounded-[20px] bg-gradient-to-b from-[#ff453a] to-[#d70015] flex items-center justify-center text-3xl shadow-lg shadow-[#ff453a]/25">
                 💥
             </div>
-            <h2 class="text-2xl sm:text-3xl font-extrabold text-white mb-2">Partie Terminée !</h2>
-            <p class="text-slate-300 text-sm sm:text-base mb-6">
-                Vous avez heurté un obstacle plus de 4 fois. Observez bien la voie libre devant chaque serpent avant de toucher !
+            <h2 id="gameover-title" class="text-2xl sm:text-[28px] font-bold tracking-tight text-white mb-2">
+                Voies Bloquées
+            </h2>
+            <p class="text-[var(--text-secondary)] text-sm sm:text-[15px] mb-7 leading-relaxed">
+                Vous avez épuisé vos 4 vies. Vérifiez que rien n'obstrue la trajectoire devant la tête d'un serpent avant de le toucher.
             </p>
-            <button id="btn-retry-gameover" class="btn-glow w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-rose-500 to-orange-500 hover:from-rose-400 hover:to-orange-400 text-white font-extrabold text-base sm:text-lg shadow-lg shadow-rose-500/25 transition cursor-pointer">
-                Recommencer le niveau 🔄
+            <button id="btn-retry-gameover" type="button" class="hig-btn w-full py-3.5 px-6 rounded-2xl bg-[#ff453a] hover:bg-[#ff6961] text-white font-bold text-base shadow-lg shadow-[#ff453a]/25 cursor-pointer">
+                Réessayer le Niveau
             </button>
         </div>
     </div>
@@ -278,7 +386,6 @@
                     const sixteenth = stepIndex % 16;
                     const currentBar = progression[bar];
 
-                    // Batterie : Kick sur 0, 4, 8, 10, 12 | Snare sur 4, 12 | Hi-Hat syncopé
                     if (sixteenth === 0 || sixteenth === 4 || sixteenth === 8 || sixteenth === 10 || sixteenth === 12) {
                         this.kickSynth.triggerAttackRelease("C1", "16n", time);
                     }
@@ -290,18 +397,15 @@
                         this.hatSynth.triggerAttackRelease("32n", time, vel);
                     }
 
-                    // Basse groovy
                     const bassNote = currentBar.bass[sixteenth];
                     if (bassNote) {
                         this.bassSynth.triggerAttackRelease(bassNote, "16n", time);
                     }
 
-                    // Accords pétillants sur contretemps (temps 2, 6, 10, 14)
                     if (sixteenth === 2 || sixteenth === 6 || sixteenth === 10 || sixteenth === 14) {
                         this.pianoSynth.triggerAttackRelease(currentBar.chord, "16n", time);
                     }
 
-                    // Mélodie joyeuse
                     const leadNote = currentBar.lead[sixteenth];
                     if (leadNote) {
                         this.leadSynth.triggerAttackRelease(leadNote, "16n", time);
@@ -369,7 +473,6 @@
 
         /**
          * Géométrie et Logique Topologique du Cube 3D
-         * Faces : 0:+X, 1:-X, 2:+Y, 3:-Y, 4:+Z, 5:-Z
          */
         const FACE_NORMALS = [
             new THREE.Vector3(1, 0, 0),
@@ -380,28 +483,27 @@
             new THREE.Vector3(0, 0, -1)
         ];
 
-        // Repères locaux (u, v) orthonormés directs pour chaque face : u × v = normal
         const FACE_BASES = [
-            { u: new THREE.Vector3(0, 0, -1), v: new THREE.Vector3(0, 1, 0) }, // +X
-            { u: new THREE.Vector3(0, 0, 1),  v: new THREE.Vector3(0, 1, 0) }, // -X
-            { u: new THREE.Vector3(1, 0, 0),  v: new THREE.Vector3(0, 0, -1) }, // +Y
-            { u: new THREE.Vector3(1, 0, 0),  v: new THREE.Vector3(0, 0, 1) }, // -Y
-            { u: new THREE.Vector3(1, 0, 0),  v: new THREE.Vector3(0, 1, 0) }, // +Z
-            { u: new THREE.Vector3(-1, 0, 0), v: new THREE.Vector3(0, 1, 0) }  // -Z
+            { u: new THREE.Vector3(0, 0, -1), v: new THREE.Vector3(0, 1, 0) },
+            { u: new THREE.Vector3(0, 0, 1),  v: new THREE.Vector3(0, 1, 0) },
+            { u: new THREE.Vector3(1, 0, 0),  v: new THREE.Vector3(0, 0, -1) },
+            { u: new THREE.Vector3(1, 0, 0),  v: new THREE.Vector3(0, 0, 1) },
+            { u: new THREE.Vector3(1, 0, 0),  v: new THREE.Vector3(0, 1, 0) },
+            { u: new THREE.Vector3(-1, 0, 0), v: new THREE.Vector3(0, 1, 0) }
         ];
 
-        // Palette de couleurs vives et contrastées pour les flèches
+        // Palette Apple System Colors vibrante pour un contraste maximal sur surface sombre
         const ARROW_PALETTE = [
-            0xf59e0b, // Ambre
-            0x10b981, // Émeraude
-            0x38bdf8, // Bleu ciel
-            0xf43f5e, // Rose corail
-            0xa855f7, // Violet
-            0xec4899, // Magenta
-            0x84cc16, // Lime
-            0xf97316, // Orange vif
-            0x14b8a6, // Turquoise
-            0xeab308  // Jaune or
+            0xff9f0a, // System Orange
+            0x30d158, // System Green
+            0x0a84ff, // System Blue
+            0xff375f, // System Pink
+            0xbf5af2, // System Purple
+            0x64d2ff, // System Cyan
+            0xffd60a, // System Yellow
+            0x5e5ce6, // System Indigo
+            0x40c8e0, // System Teal
+            0xff6961  // System Coral
         ];
 
         class ArrowCubeGame {
@@ -427,6 +529,7 @@
                 this.hintsPerLife = 3;
                 this.hintsLeft = 3;
                 this.lastEscapeTimestamp = 0;
+                this.hasInteractedOnce = false;
 
                 // Gestion du zoom fluide (pincement tactile + molette)
                 this.targetCameraZ = 6.8;
@@ -435,11 +538,25 @@
                 this.isPinching = false;
                 this.prevPinchDist = 0;
 
+                // Détection de la préférence système de mouvement réduit
+                this.prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
                 this.sound = new SoundEngine();
                 this.initThree();
                 this.initConfetti();
                 this.bindEvents();
                 this.loadLevel(this.level);
+            }
+
+            /**
+             * Déclenche une vibration tactile légère sur les appareils compatibles (HIG Haptics)
+             */
+            triggerHaptic(pattern = 12) {
+                if (navigator.vibrate) {
+                    try {
+                        navigator.vibrate(pattern);
+                    } catch (_) {}
+                }
             }
 
             initThree() {
@@ -459,11 +576,11 @@
                 this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
                 this.container.appendChild(this.renderer.domElement);
 
-                // Éclairage doux et homogène
+                // Éclairage de studio équilibré
                 const ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
                 this.scene.add(ambientLight);
 
-                const dirLight1 = new THREE.DirectionalLight(0xffffff, 0.55);
+                const dirLight1 = new THREE.DirectionalLight(0xffffff, 0.6);
                 dirLight1.position.set(5, 8, 7);
                 this.scene.add(dirLight1);
 
@@ -471,7 +588,6 @@
                 dirLight2.position.set(-6, -5, -4);
                 this.scene.add(dirLight2);
 
-                // Groupe principal pivotable
                 this.cubeGroup = new THREE.Group();
                 this.cubeGroup.rotation.set(0.45, -0.65, 0);
                 this.scene.add(this.cubeGroup);
@@ -499,14 +615,15 @@
             }
 
             spawnConfettiBurst() {
-                const colors = ["#f59e0b", "#10b981", "#38bdf8", "#f43f5e", "#a855f7", "#fde047"];
-                for (let i = 0; i < 110; i++) {
+                if (this.prefersReducedMotion) return;
+                const colors = ["#ff9f0a", "#30d158", "#0a84ff", "#ff375f", "#bf5af2", "#ffd60a"];
+                for (let i = 0; i < 100; i++) {
                     this.confetti.push({
-                        x: window.innerWidth * 0.5 + (Math.random() - 0.5) * 200,
+                        x: window.innerWidth * 0.5 + (Math.random() - 0.5) * 180,
                         y: window.innerHeight * 0.45,
-                        vx: (Math.random() - 0.5) * 14,
-                        vy: -Math.random() * 12 - 4,
-                        size: Math.random() * 7 + 4,
+                        vx: (Math.random() - 0.5) * 13,
+                        vy: -Math.random() * 11 - 4,
+                        size: Math.random() * 6 + 4,
                         color: colors[Math.floor(Math.random() * colors.length)],
                         rot: Math.random() * Math.PI * 2,
                         vRot: (Math.random() - 0.5) * 0.25,
@@ -544,28 +661,20 @@
                 }
             }
 
-            /**
-             * Construit le corps du cube avec quadrillage fin sur ses 6 faces
-             */
             buildCubeMesh() {
-                if (this.coreCubeMesh) {
-                    this.cubeGroup.remove(this.coreCubeMesh);
-                }
-                if (this.gridLinesMesh) {
-                    this.cubeGroup.remove(this.gridLinesMesh);
-                }
+                if (this.coreCubeMesh) this.cubeGroup.remove(this.coreCubeMesh);
+                if (this.gridLinesMesh) this.cubeGroup.remove(this.gridLinesMesh);
 
                 const size = this.cubeHalf * 2;
                 const geom = new THREE.BoxGeometry(size, size, size);
                 const mat = new THREE.MeshStandardMaterial({
-                    color: 0x0f172a,
-                    roughness: 0.45,
-                    metalness: 0.15
+                    color: 0x111520,
+                    roughness: 0.38,
+                    metalness: 0.18
                 });
                 this.coreCubeMesh = new THREE.Mesh(geom, mat);
                 this.cubeGroup.add(this.coreCubeMesh);
 
-                // Quadrillage sur les 6 faces
                 const points = [];
                 const N = this.gridSize;
                 const step = size / N;
@@ -590,17 +699,14 @@
 
                 const gridGeom = new THREE.BufferGeometry().setFromPoints(points);
                 const gridMat = new THREE.LineBasicMaterial({
-                    color: 0x334155,
+                    color: 0x3b445b,
                     transparent: true,
-                    opacity: 0.55
+                    opacity: 0.48
                 });
                 this.gridLinesMesh = new THREE.LineSegments(gridGeom, gridMat);
                 this.cubeGroup.add(this.gridLinesMesh);
             }
 
-            /**
-             * Convertit une cellule (face, col, row) en position 3D exacte sur la surface du cube
-             */
             cellToWorldPos(face, col, row, elevation = 0.012) {
                 const N = this.gridSize;
                 const size = this.cubeHalf * 2;
@@ -617,9 +723,6 @@
                     .addScaledVector(v, vCoord);
             }
 
-            /**
-             * Calcule la cellule voisine sur le cube (en gérant le franchissement des arêtes à 90°)
-             */
             stepCell(face, col, row, dir) {
                 const N = this.gridSize;
                 const du = [1, 0, -1, 0][dir];
@@ -685,9 +788,6 @@
                 return { face: nextFace, col: nextCol, row: nextRow, dir: nextDir };
             }
 
-            /**
-             * Vérifie si un serpent a la voie libre devant sa tête jusqu'au bord de sa face actuelle
-             */
             isSnakeFree(snake, occupiedMap) {
                 const head = snake.cells[snake.cells.length - 1];
                 const dir = snake.headDir;
@@ -710,9 +810,6 @@
                 return true;
             }
 
-            /**
-             * Vérifie que la trajectoire devant la tête du serpent ne croise pas son propre corps
-             */
             doesSnakeSelfBlock(snake) {
                 const head = snake.cells[snake.cells.length - 1];
                 const dir = snake.headDir;
@@ -734,9 +831,6 @@
                 return false;
             }
 
-            /**
-             * Génère un niveau 100 % résoluble sans auto-blocage visuel
-             */
             generateSolvableCubeLevel(level) {
                 const N = Math.min(22, 14 + Math.floor((level - 1) / 2) * 2);
                 this.gridSize = N;
@@ -831,9 +925,6 @@
                 return snakes;
             }
 
-            /**
-             * Vérifie par simulation gloutonne qu'il existe toujours un ordre de sortie complet
-             */
             verifySolvable(snakesList) {
                 const remaining = new Set(snakesList);
                 const occ = new Map();
@@ -859,9 +950,6 @@
                 return remaining.size === 0;
             }
 
-            /**
-             * Calcule la normale d'un point 3D situé sur la surface du cube
-             */
             getSurfaceNormal(pos) {
                 const ax = Math.abs(pos.x);
                 const ay = Math.abs(pos.y);
@@ -871,9 +959,6 @@
                 return new THREE.Vector3(0, 0, Math.sign(pos.z) || 1);
             }
 
-            /**
-             * Construit la géométrie d'un ruban plat (corps + tête + arrondis) avec une largeur donnée
-             */
             buildSnakeRibbonGeometry(pts, halfWidth, cellSize, headScale = 1.0, zLift = 0.0) {
                 const vertices = [];
                 const normals = [];
@@ -980,9 +1065,6 @@
                 return geom;
             }
 
-            /**
-             * Construit le maillage 3D fin et plat d'un serpentin épousant les faces du cube à 90° net avec effet néon
-             */
             createSnakeMesh(snake) {
                 const group = new THREE.Group();
                 const N = this.gridSize;
@@ -999,7 +1081,6 @@
                     side: THREE.DoubleSide
                 });
 
-                // Construction de la polyligne 3D avec angle droit net (sans biseau à 45°) sur chaque arête
                 const pts = [];
                 for (let i = 0; i < snake.cells.length; i++) {
                     const c = snake.cells[i];
@@ -1012,7 +1093,6 @@
                             const nPrev = FACE_NORMALS[prev.face];
                             const nCurr = FACE_NORMALS[c.face];
 
-                            // Point d'angle droit exact à l'intersection des deux plans décalés de `elevation`
                             const corner = pPrev.clone().add(p).multiplyScalar(0.5);
                             const targetDist = this.cubeHalf + elevation;
                             if (Math.abs(nPrev.x) > 0.5) corner.x = Math.sign(nPrev.x) * targetDist;
@@ -1031,7 +1111,7 @@
 
                 snake.worldPoints = pts;
 
-                // 1. Lueur externe néon (halo diffus de la même couleur que le serpent)
+                // 1. Lueur externe néon
                 const outerGlowGeom = this.buildSnakeRibbonGeometry(
                     pts,
                     halfWidth * 1.95,
@@ -1058,7 +1138,7 @@
                 bodyMesh.renderOrder = 2;
                 group.add(bodyMesh);
 
-                // 3. Lueur interne pâle (cœur lumineux pastel/blanc teinté de la couleur du serpent)
+                // 3. Lueur interne pâle
                 const coreColor = new THREE.Color(snake.color).lerp(new THREE.Color(0xffffff), 0.72);
                 const innerCoreGeom = this.buildSnakeRibbonGeometry(
                     pts,
@@ -1084,15 +1164,14 @@
                 const headTangent = headTip.clone().sub(prevPt).normalize();
                 const headNormal = this.getSurfaceNormal(headTip);
 
-                // Détails de la tête (yeux et langue fourchue sous la mâchoire)
                 const headDetails = this.createSnakeHeadDetails(headTip, headTangent, headNormal, cellSize);
                 group.add(headDetails);
                 snake.headDetails = headDetails;
 
-                // Maillage invisible légèrement élargi pour une sélection tactile confortable
+                // Zone de sélection tactile élargie (Hitbox généreuse pour le doigt)
                 const hitVertices = [];
                 const hitIndices = [];
-                const hitHalfW = cellSize * 0.34;
+                const hitHalfW = cellSize * 0.36;
 
                 for (let i = 0; i < pts.length - 1; i++) {
                     const a = pts[i];
@@ -1135,9 +1214,6 @@
                 return group;
             }
 
-            /**
-             * Ajoute la géométrie 3D de la tête de serpent au maillage
-             */
             appendSnakeHeadGeometry(vertices, normals, indices, center, tangent, normal, cellSize) {
                 const right = new THREE.Vector3().crossVectors(tangent, normal).normalize();
                 const headLen = cellSize * 0.42;
@@ -1167,13 +1243,9 @@
                 indices.push(baseIdx + 5, baseIdx + 4, baseIdx + 6);
             }
 
-            /**
-             * Crée les yeux latéraux et la langue fourchue située sous la mâchoire
-             */
             createSnakeHeadDetails(center, tangent, normal, cellSize) {
                 const details = new THREE.Group();
 
-                // Yeux blancs + pupilles sombres de chaque côté de la tête
                 const eyeRadius = cellSize * 0.068;
                 const pupilRadius = cellSize * 0.036;
                 const eyeGeom = new THREE.CircleGeometry(eyeRadius, 12);
@@ -1210,7 +1282,6 @@
                     details.add(eye, pupil);
                 });
 
-                // Langue fourchue rouge placée SOUS la tête (entre le cube et la mâchoire)
                 const tShape = new THREE.Shape();
                 const w = cellSize * 0.024;
                 const baseStart = cellSize * 0.04;
@@ -1231,14 +1302,13 @@
 
                 const tongueGeom = new THREE.ShapeGeometry(tShape);
                 const tongueMat = new THREE.MeshBasicMaterial({
-                    color: 0xf43f5e,
+                    color: 0xff453a,
                     side: THREE.DoubleSide,
                     polygonOffset: true,
                     polygonOffsetFactor: -1,
                     polygonOffsetUnits: -1
                 });
                 const tongueMesh = new THREE.Mesh(tongueGeom, tongueMat);
-                // Négatif en Z local => sous la surface supérieure de la tête
                 tongueMesh.position.set(0, 0, -cellSize * 0.018);
                 tongueMesh.renderOrder = 1;
                 details.add(tongueMesh);
@@ -1255,9 +1325,6 @@
                 return details;
             }
 
-            /**
-             * Aligne les yeux et la langue avec l'orientation exacte de la tête du serpent
-             */
             updateSnakeHeadDetailsTransform(details, center, tangent, normal) {
                 const right = new THREE.Vector3().crossVectors(tangent, normal).normalize();
                 const basisMat = new THREE.Matrix4().makeBasis(right, tangent, normal);
@@ -1266,8 +1333,18 @@
             }
 
             /**
-             * Charge ou génère un niveau complet
+             * Helpers de gestion des modales animées
              */
+            showModal(id) {
+                const el = document.getElementById(id);
+                if (el) el.classList.remove("modal-hidden");
+            }
+
+            hideModal(id) {
+                const el = document.getElementById(id);
+                if (el) el.classList.add("modal-hidden");
+            }
+
             loadLevel(levelNum) {
                 this.level = levelNum;
                 this.isGameOver = false;
@@ -1305,36 +1382,47 @@
                 document.getElementById("score-display").textContent = this.score.toLocaleString("fr-FR");
 
                 const livesLeft = Math.max(0, this.maxBlockedAllowed - this.blockedCount);
-                document.getElementById("lives-display").textContent =
-                    "❤️".repeat(livesLeft) + "🖤".repeat(this.blockedCount);
+                const livesEl = document.getElementById("lives-display");
+                livesEl.textContent = "❤️".repeat(livesLeft) + "🖤".repeat(this.blockedCount);
+                livesEl.setAttribute("aria-label", `${livesLeft} vie${livesLeft > 1 ? "s" : ""} restante${livesLeft > 1 ? "s" : ""}`);
 
                 const hintBtn = document.getElementById("btn-hint");
                 const hintBadge = document.getElementById("hints-left-badge");
                 hintBadge.textContent = this.hintsLeft;
                 if (this.hintsLeft <= 0) {
-                    hintBtn.classList.add("opacity-50", "cursor-not-allowed");
+                    hintBtn.disabled = true;
+                    hintBtn.classList.add("opacity-45", "cursor-not-allowed");
                 } else {
-                    hintBtn.classList.remove("opacity-50", "cursor-not-allowed");
+                    hintBtn.disabled = false;
+                    hintBtn.classList.remove("opacity-45", "cursor-not-allowed");
                 }
             }
 
             showToast(msg, isPositive = false) {
                 const toast = document.getElementById("toast-message");
                 toast.textContent = msg;
-                toast.classList.remove("bg-rose-500/90", "bg-emerald-500/90");
-                toast.classList.add(isPositive ? "bg-emerald-500/90" : "bg-rose-500/90");
-                toast.classList.remove("opacity-0");
+                toast.classList.remove("bg-[#ff453a]/90", "bg-[#30d158]/90", "text-black", "text-white");
+                if (isPositive) {
+                    toast.classList.add("bg-[#30d158]/90", "text-black");
+                } else {
+                    toast.classList.add("bg-[#ff453a]/90", "text-white");
+                }
+                toast.classList.remove("opacity-0", "translate-y-2");
                 clearTimeout(this.toastTimeout);
                 this.toastTimeout = setTimeout(() => {
-                    toast.classList.add("opacity-0");
-                }, 1800);
+                    toast.classList.add("opacity-0", "translate-y-2");
+                }, 2000);
             }
 
-            /**
-             * Déclenche l'évasion d'un serpent ou signale un blocage
-             */
             triggerSnakeEscape(snake) {
                 if (this.isGameOver) return;
+
+                // Estomper progressivement le guide gestuel une fois que le joueur maîtrise l'interaction
+                if (!this.hasInteractedOnce) {
+                    this.hasInteractedOnce = true;
+                    const guide = document.getElementById("gesture-guide");
+                    if (guide) guide.classList.add("opacity-60");
+                }
 
                 const occ = new Map();
                 for (const s of this.snakes) {
@@ -1345,9 +1433,9 @@
 
                 if (!this.isSnakeFree(snake, occ)) {
                     this.sound.playBlocked();
+                    this.triggerHaptic([25, 40, 25]);
                     snake.shakeTime = 0.35;
                     this.blockedCount++;
-                    // Perdre une vie recharge les 3 indices pour la nouvelle vie, mais retire des points
                     const penalty = 150;
                     this.score = Math.max(0, this.score - penalty);
                     if (this.blockedCount < this.maxBlockedAllowed) {
@@ -1360,15 +1448,14 @@
                     if (this.blockedCount >= this.maxBlockedAllowed) {
                         this.isGameOver = true;
                         this.sound.playGameOver();
-                        document.getElementById("gameover-overlay").classList.remove("hidden");
+                        this.showModal("gameover-overlay");
                     } else {
                         const restants = this.maxBlockedAllowed - this.blockedCount;
-                        this.showToast(`Voie bloquée ! -${penalty} pts • ${restants} vie${restants > 1 ? "s" : ""} (3 indices rechargés)`);
+                        this.showToast(`Voie bloquée • -${penalty} pts (${restants} vie${restants > 1 ? "s" : ""} restante${restants > 1 ? "s" : ""})`);
                     }
                     return;
                 }
 
-                // Calcul des points basés sur la vitesse d'enchaînement
                 const now = performance.now();
                 const elapsedSec = Math.max(0.2, (now - this.lastEscapeTimestamp) / 1000);
                 this.lastEscapeTimestamp = now;
@@ -1377,15 +1464,15 @@
                 const gained = basePoints + speedBonus;
                 this.score += gained;
 
-                // Serpent libre : retirer de la liste active et lancer le glissement complet hors du cube
                 this.sound.playSlide();
+                this.triggerHaptic(14);
                 this.snakes = this.snakes.filter(s => s.id !== snake.id);
                 if (this.hintSnake && this.hintSnake.id === snake.id) {
                     this.hintSnake = null;
                 }
                 this.updateHUD();
                 if (speedBonus >= 75) {
-                    this.showToast(`Rapide ! +${gained} pts`, true);
+                    this.showToast(`Enchaînement rapide • +${gained} pts`, true);
                 }
 
                 const headCell = snake.cells[snake.cells.length - 1];
@@ -1406,7 +1493,6 @@
                     Math.abs(headWorld.dot(exitDir)) +
                     cellSize * 0.15;
 
-                // Point exact où le serpent quitte l'arête du cube
                 const exitEdgePoint = headWorld.clone().addScaledVector(exitDir, Math.max(0, distToEdge));
 
                 let snakeBodyLen = 0;
@@ -1415,8 +1501,6 @@
                 }
                 const effectiveBodyLen = Math.max(cellSize * 0.6, snakeBodyLen);
 
-                // Prolonger la trajectoire à l'extérieur du cube sur toute la longueur du serpent + marge
-                // afin que sa queue franchisse entièrement l'arête avant l'explosion finale
                 const outsideRun = effectiveBodyLen + cellSize * 0.65;
                 const finalOutsidePoint = exitEdgePoint.clone().addScaledVector(exitDir, outsideRun);
 
@@ -1442,9 +1526,6 @@
                 });
             }
 
-            /**
-             * Extrait un sous-segment continu le long d'une polyligne 3D
-             */
             samplePolylineSlice(points, startDist, endDist) {
                 const result = [];
                 let acc = 0;
@@ -1471,115 +1552,6 @@
                 return result;
             }
 
-            /**
-             * Met à jour le maillage d'un serpent pendant sa glissade de sortie
-             */
-            updateExitingSnakeMesh(anim, pts) {
-                const N = this.gridSize;
-                const cellSize = (this.cubeHalf * 2) / N;
-                const halfWidth = cellSize * 0.14;
-
-                const vertices = [];
-                const normals = [];
-                const indices = [];
-
-                for (let i = 0; i < pts.length - 1; i++) {
-                    const a = pts[i];
-                    const b = pts[i + 1];
-                    const seg = b.clone().sub(a);
-                    const len = seg.length();
-                    if (len < 1e-5) continue;
-
-                    const dir = seg.clone().divideScalar(len);
-                    const mid = a.clone().add(b).multiplyScalar(0.5);
-                    const n = this.getSurfaceNormal(mid);
-                    const side = new THREE.Vector3().crossVectors(n, dir).normalize();
-
-                    let endPt = b.clone();
-                    if (i === pts.length - 2) {
-                        const trim = Math.min(len * 0.45, cellSize * 0.28);
-                        endPt.addScaledVector(dir, -trim);
-                    }
-
-                    const baseIdx = vertices.length / 3;
-                    const p0 = a.clone().addScaledVector(side, halfWidth);
-                    const p1 = a.clone().addScaledVector(side, -halfWidth);
-                    const p2 = endPt.clone().addScaledVector(side, -halfWidth);
-                    const p3 = endPt.clone().addScaledVector(side, halfWidth);
-
-                    [p0, p1, p2, p3].forEach(v => {
-                        vertices.push(v.x, v.y, v.z);
-                        normals.push(n.x, n.y, n.z);
-                    });
-
-                    indices.push(baseIdx, baseIdx + 1, baseIdx + 2);
-                    indices.push(baseIdx, baseIdx + 2, baseIdx + 3);
-                }
-
-                // Joints arrondis sur la queue et les coudes intérieurs pendant la glissade (jamais sur les arêtes)
-                const isEdgePoint = (p) => {
-                    const threshold = this.cubeHalf - 1e-4;
-                    let axesOnFace = 0;
-                    if (Math.abs(p.x) >= threshold) axesOnFace++;
-                    if (Math.abs(p.y) >= threshold) axesOnFace++;
-                    if (Math.abs(p.z) >= threshold) axesOnFace++;
-                    return axesOnFace >= 2;
-                };
-
-                const appendRoundCap = (center, n) => {
-                    if (isEdgePoint(center)) return;
-                    const ref = Math.abs(n.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-                    const uAxis = new THREE.Vector3().crossVectors(n, ref).normalize();
-                    const vAxis = new THREE.Vector3().crossVectors(n, uAxis).normalize();
-                    const segments = 12;
-                    const centerIdx = vertices.length / 3;
-                    vertices.push(center.x, center.y, center.z);
-                    normals.push(n.x, n.y, n.z);
-
-                    for (let s = 0; s <= segments; s++) {
-                        const ang = (s / segments) * Math.PI * 2;
-                        const pt = center.clone()
-                            .addScaledVector(uAxis, Math.cos(ang) * halfWidth)
-                            .addScaledVector(vAxis, Math.sin(ang) * halfWidth);
-                        vertices.push(pt.x, pt.y, pt.z);
-                        normals.push(n.x, n.y, n.z);
-                        if (s > 0) {
-                            indices.push(centerIdx, centerIdx + s, centerIdx + s + 1);
-                        }
-                    }
-                };
-
-                appendRoundCap(pts[0], this.getSurfaceNormal(pts[0]));
-                for (let i = 1; i < pts.length - 1; i++) {
-                    appendRoundCap(pts[i], this.getSurfaceNormal(pts[i]));
-                }
-
-                // Tête à l'avant du tronçon glissant
-                const headTip = pts[pts.length - 1];
-                const prevPt = pts[pts.length - 2];
-                const headTangent = headTip.clone().sub(prevPt).normalize();
-                const headNormal = this.getSurfaceNormal(headTip);
-
-                if (anim.headDist < anim.totalLen - cellSize * 0.1) {
-                    this.appendSnakeHeadGeometry(vertices, normals, indices, headTip, headTangent, headNormal, cellSize);
-                    if (anim.snake.headDetails) {
-                        anim.snake.headDetails.visible = true;
-                        this.updateSnakeHeadDetailsTransform(anim.snake.headDetails, headTip, headTangent, headNormal);
-                    }
-                } else if (anim.snake.headDetails) {
-                    anim.snake.headDetails.visible = false;
-                }
-
-                const geom = anim.snake.bodyMesh.geometry;
-                geom.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
-                geom.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
-                geom.setIndex(indices);
-                geom.computeBoundingSphere();
-            }
-
-            /**
-             * Met à jour le maillage d'un serpent (et ses lueurs néon) pendant sa glissade de sortie
-             */
             updateExitingSnakeMesh(anim, pts) {
                 const N = this.gridSize;
                 const cellSize = (this.cubeHalf * 2) / N;
@@ -1596,7 +1568,6 @@
                 updateLayer(anim.snake.bodyMesh, halfWidth, 1.0, 0);
                 updateLayer(anim.snake.innerCoreMesh, halfWidth * 0.42, 0.62, 0.0018);
 
-                // Tête à l'avant du tronçon glissant
                 const headTip = pts[pts.length - 1];
                 const prevPt = pts[pts.length - 2];
                 const headTangent = headTip.clone().sub(prevPt).normalize();
@@ -1612,10 +1583,8 @@
                 }
             }
 
-            /**
-             * Émet des étincelles colorées à l'extérieur du cube lorsqu'un serpent s'échappe
-             */
             spawnEdgeSparkParticles(pos, exitDir, normal, color, count) {
+                if (this.prefersReducedMotion) return;
                 for (let i = 0; i < count; i++) {
                     const pGeom = new THREE.SphereGeometry(0.024, 6, 6);
                     const pMat = new THREE.MeshBasicMaterial({
@@ -1644,14 +1613,11 @@
                 }
             }
 
-            /**
-             * Sélectionne un serpent libre et oriente le cube vers sa tête si nécessaire
-             */
             highlightHint() {
                 if (this.snakes.length === 0 || this.isGameOver) return;
                 if (this.hintsLeft <= 0) {
                     this.sound.playBlocked();
-                    this.showToast("Plus d'indices disponibles pour cette vie !");
+                    this.showToast("Aucun indice restant pour cette vie");
                     return;
                 }
 
@@ -1669,11 +1635,11 @@
                 this.updateHUD();
 
                 this.sound.playHint();
+                this.triggerHaptic(18);
                 const chosen = freeSnakes[Math.floor(Math.random() * freeSnakes.length)];
                 this.hintSnake = chosen;
                 this.hintTimer = 2.6;
 
-                // Vérifier si la tête est face à la caméra, sinon faire pivoter le cube vers elle
                 const headCell = chosen.cells[chosen.cells.length - 1];
                 const localNormal = FACE_NORMALS[headCell.face].clone();
                 const worldNormal = localNormal.clone().applyQuaternion(this.cubeGroup.quaternion);
@@ -1687,9 +1653,6 @@
                 }
             }
 
-            /**
-             * Configure toutes les interactions souris, tactiles et boutons
-             */
             bindEvents() {
                 const dom = this.renderer.domElement;
                 this.isDragging = false;
@@ -1737,7 +1700,7 @@
                     );
                 }, { passive: false });
 
-                // Tactile (1 doigt = rotation/clic, 2 doigts = zoom pincement)
+                // Tactile
                 dom.addEventListener("touchstart", (e) => {
                     if (e.touches.length === 2) {
                         this.isPinching = true;
@@ -1802,31 +1765,29 @@
                 // Boutons d'interface
                 document.getElementById("btn-start-game").addEventListener("click", async () => {
                     await this.sound.init();
+                    this.triggerHaptic(15);
                     this.lastEscapeTimestamp = performance.now();
-                    document.getElementById("start-overlay").classList.add("hidden");
+                    this.hideModal("start-overlay");
                 });
 
                 document.getElementById("btn-next-level").addEventListener("click", () => {
-                    document.getElementById("victory-overlay").classList.add("hidden");
+                    this.triggerHaptic(15);
+                    this.hideModal("victory-overlay");
                     this.loadLevel(this.level + 1);
                 });
 
                 document.getElementById("btn-retry-gameover").addEventListener("click", () => {
-                    document.getElementById("gameover-overlay").classList.add("hidden");
+                    this.triggerHaptic(15);
+                    this.hideModal("gameover-overlay");
                     this.score = 0;
                     this.loadLevel(this.level);
                 });
 
                 document.getElementById("btn-restart").addEventListener("click", () => {
-                    document.getElementById("victory-overlay").classList.add("hidden");
-                    document.getElementById("gameover-overlay").classList.add("hidden");
+                    this.triggerHaptic(12);
+                    this.hideModal("victory-overlay");
+                    this.hideModal("gameover-overlay");
                     this.score = 0;
-                    this.loadLevel(this.level);
-                });
-
-                document.getElementById("btn-restart").addEventListener("click", () => {
-                    document.getElementById("victory-overlay").classList.add("hidden");
-                    document.getElementById("gameover-overlay").classList.add("hidden");
                     this.loadLevel(this.level);
                 });
 
@@ -1837,13 +1798,19 @@
                 document.getElementById("btn-music").addEventListener("click", async () => {
                     await this.sound.init();
                     const active = this.sound.toggleMusic();
-                    document.getElementById("icon-music").textContent = active ? "🎵" : "🔇";
+                    const btn = document.getElementById("btn-music");
+                    btn.setAttribute("aria-pressed", String(active));
+                    document.getElementById("icon-music-on").classList.toggle("hidden", !active);
+                    document.getElementById("icon-music-off").classList.toggle("hidden", active);
                 });
 
                 document.getElementById("btn-sfx").addEventListener("click", async () => {
                     await this.sound.init();
                     const active = this.sound.toggleSfx();
-                    document.getElementById("icon-sfx").textContent = active ? "🔊" : "🔈";
+                    const btn = document.getElementById("btn-sfx");
+                    btn.setAttribute("aria-pressed", String(active));
+                    document.getElementById("icon-sfx-on").classList.toggle("hidden", !active);
+                    document.getElementById("icon-sfx-off").classList.toggle("hidden", active);
                 });
             }
 
@@ -1861,7 +1828,6 @@
 
                 this.raycaster.setFromCamera(this.pointerNDC, this.camera);
 
-                // Tester d'abord le cube central pour bloquer tout clic traversant vers la face arrière
                 const cubeHits = this.raycaster.intersectObject(this.coreCubeMesh, false);
                 const maxVisibleDist = cubeHits.length > 0 ? cubeHits[0].distance + 0.02 : Infinity;
 
@@ -1872,12 +1838,10 @@
 
                 const intersects = this.raycaster.intersectObjects(targets, false);
                 for (const hit of intersects) {
-                    // Ignorer tout serpent situé derrière le cube
                     if (hit.distance > maxVisibleDist) continue;
 
                     const hitSnake = hit.object.userData.snake;
                     if (hitSnake) {
-                        // Vérifier que la face touchée est bien orientée vers la caméra
                         if (hit.face) {
                             const worldNormal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
                             const toCamera = this.camera.position.clone().sub(hit.point).normalize();
@@ -1889,22 +1853,17 @@
                 }
             }
 
-            /**
-             * Boucle de mise à jour principale
-             */
             update(dt) {
-                // Interpolation fluide du zoom caméra
                 this.camera.position.z += (this.targetCameraZ - this.camera.position.z) * Math.min(1, dt * 12);
 
-                // Rotation automatique vers la face de l'indice si actif
                 if (this.targetCubeQuat) {
-                    this.cubeGroup.quaternion.slerp(this.targetCubeQuat, Math.min(1, dt * 7));
+                    const stepFactor = this.prefersReducedMotion ? 1 : Math.min(1, dt * 7);
+                    this.cubeGroup.quaternion.slerp(this.targetCubeQuat, stepFactor);
                     if (this.cubeGroup.quaternion.angleTo(this.targetCubeQuat) < 0.015) {
                         this.cubeGroup.quaternion.copy(this.targetCubeQuat);
                         this.targetCubeQuat = null;
                     }
                 } else if (!this.isDragging) {
-                    // Inertie douce après relâchement
                     if (Math.abs(this.angularVelocity.x) > 0.0001 || Math.abs(this.angularVelocity.y) > 0.0001) {
                         const qY = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.angularVelocity.y);
                         const qX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), this.angularVelocity.x);
@@ -1916,12 +1875,13 @@
                     }
                 }
 
-                // Animation des langues aléatoires et secousses des serpents bloqués
                 for (const s of this.snakes) {
                     if (s.shakeTime && s.shakeTime > 0) {
                         s.shakeTime -= dt;
-                        const shake = Math.sin(s.shakeTime * 55) * 0.025 * (s.shakeTime / 0.35);
-                        s.meshGroup.position.set(shake, shake * 0.6, 0);
+                        if (!this.prefersReducedMotion) {
+                            const shake = Math.sin(s.shakeTime * 55) * 0.025 * (s.shakeTime / 0.35);
+                            s.meshGroup.position.set(shake, shake * 0.6, 0);
+                        }
                         if (s.shakeTime <= 0) {
                             s.meshGroup.position.set(0, 0, 0);
                         }
@@ -1941,7 +1901,7 @@
                             }
                         }
 
-                        if (tState.active) {
+                        if (tState.active && !this.prefersReducedMotion) {
                             const progress = 1 - (tState.timer / tState.duration);
                             const extend = Math.sin(progress * Math.PI);
                             tMesh.visible = true;
@@ -1952,9 +1912,8 @@
                         }
                     }
 
-                    // Clignotement de l'indice
                     if (this.hintSnake && this.hintSnake.id === s.id && this.hintTimer > 0) {
-                        const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.016);
+                        const pulse = this.prefersReducedMotion ? 0.8 : (0.5 + 0.5 * Math.sin(performance.now() * 0.016));
                         s.material.emissive.setHex(0xffffff);
                         s.material.emissiveIntensity = 0.5 + pulse * 0.6;
                         if (s.outerGlowMesh) s.outerGlowMesh.material.opacity = 0.35 + pulse * 0.35;
@@ -1970,13 +1929,11 @@
                     if (this.hintTimer <= 0) this.hintSnake = null;
                 }
 
-                // Mise à jour des serpents en cours de glissement complet hors du cube
                 for (let i = this.exitingSnakes.length - 1; i >= 0; i--) {
                     const anim = this.exitingSnakes[i];
                     anim.headDist += anim.speed * dt;
                     const tailDist = anim.headDist - anim.snakeBodyLen;
 
-                    // Une fois que le serpent entier (y compris sa queue) est sorti du cube, il explose en particules à l'extérieur
                     if (tailDist >= anim.totalLen - anim.snakeBodyLen) {
                         const burstCount = Math.min(28, 12 + anim.snake.cells.length);
                         for (let k = 0; k < burstCount; k++) {
@@ -2001,15 +1958,15 @@
                         anim.snake.hitMesh.geometry.dispose();
                         this.exitingSnakes.splice(i, 1);
 
-                        // Afficher l'écran de victoire uniquement après l'explosion extérieure du dernier serpent
                         if (wasLastSnake) {
                             setTimeout(() => {
                                 this.sound.playVictory();
+                                this.triggerHaptic([20, 50, 40]);
                                 this.spawnConfettiBurst();
                                 document.getElementById("victory-subtitle").textContent =
-                                    `Niveau ${this.level} terminé ! Score total : ${this.score.toLocaleString("fr-FR")} pts.`;
-                                document.getElementById("victory-overlay").classList.remove("hidden");
-                            }, 380);
+                                    `Niveau ${this.level} terminé avec un score de ${this.score.toLocaleString("fr-FR")} points.`;
+                                this.showModal("victory-overlay");
+                            }, 350);
                         }
                         continue;
                     }
@@ -2022,7 +1979,6 @@
                     }
                 }
 
-                // Mise à jour des particules lumineuses
                 for (let i = this.particles.length - 1; i >= 0; i--) {
                     const p = this.particles[i];
                     p.life -= p.decay * dt;
@@ -2047,7 +2003,6 @@
             }
         }
 
-        // Initialisation au chargement complet de la fenêtre
         window.onload = function () {
             const game = new ArrowCubeGame();
             let lastTime = performance.now();
